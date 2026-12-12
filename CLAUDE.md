@@ -15,6 +15,10 @@
 - 야간 보정은 시청 기기에서 평균 밝기를 보고 CSS brightness/contrast를 자동 조절(최대 3.5배). 카메라 측 노출 제어는 iOS Safari가 지원하지 않는다.
 - 알림은 시청 기기 페이지가 열려 있을 때만 온다(푸시 알림 없음).
 
+## 버전 표기
+- 첫 화면 맨 아래 `#appVer`(index.html)에 `vMAJOR.MINOR.PATCH`를 표시한다. 코드를 바꿔 배포할 때마다 올린다(버그 수정=PATCH, 기능 추가=MINOR). 사용자가 캐시된 옛 버전을 쓰는지 확인하는 용도.
+- 이력: v1.0.0 최초 / v1.0.1 소리 수정 / v1.1.0 야간 보정·움직임·울음 알림 / v1.2.0 집 밖에서 보기(TURN) / v1.2.1 TURN 입력 형식 수정.
+
 ## 지킬 것
 - 카메라(getUserMedia)는 https에서만 동작. 로컬 파일로는 테스트 불가 → Pages 주소나 `npx serve` + https 터널 사용.
 - iOS Safari는 백그라운드/화면 잠금 시 송출이 멈춘다. Wake Lock + 앱을 화면에 유지.
