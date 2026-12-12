@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#111111">
+<title>우리집 홈캠</title>
+<style>
+  :root{--bg:#111;--card:#1c1c1e;--text:#f2f2f2;--sub:#9a9aa0;--accent:#f3b66b;--ok:#5ec27a;--bad:#e5645b}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+  .screen{display:none;min-height:100%;padding:max(24px,env(safe-area-inset-top)) 20px max(24px,env(safe-area-inset-bottom));flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center}
+  .screen.on{display:flex}
+  h1{font-size:26px;margin:0 0 4px}
+  p{color:var(--sub);margin:0;line-height:1.5;font-size:15px}
+  button{font:inherit;border:0;border-radius:16px;padding:16px 22px;background:var(--card);color:var(--text);font-size:17px;font-weight:600;width:100%;max-width:340px}
+  button.primary{background:var(--accent);color:#2a1d0a}
+  button.small{width:auto;padding:10px 16px;font-size:14px;border-radius:12px}
+  input[type=text]{font:inherit;width:100%;max-width:340px;padding:16px;border-radius:14px;border:1px solid #333;background:var(--card);color:var(--text);font-size:22px;letter-spacing:.2em;text-align:center;text-transform:uppercase}
+  .code{font-size:40px;font-weight:800;letter-spacing:.18em;color:var(--accent);margin:4px 0}
+  .pill{display:inline-block;padding:6px 12px;border-radius:99px;background:var(--card);font-size:14px;color:var(--sub)}
+  .pill.ok{color:var(--ok)} .pill.bad{color:var(--bad)}
+  video{background:#000}
+  #camPreview{width:100%;max-width:340px;border-radius:16px;aspect-ratio:3/4;object-fit:cover}
+  #viewScreen{padding:0;justify-content:flex-start;gap:0}
+  #remote{width:100%;flex:1;min-height:0;object-fit:contain;max-height:calc(100vh - 150px)}
+  .bar{width:100%;padding:12px 16px max(14px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px;background:#0b0b0b}
+  .row{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
+  .row label{font-size:13px;color:var(--sub)}
+  input[type=range]{width:120px}
+  #dim{position:fixed;inset:0;background:#000;z-index:10;display:none;align-items:center;justify-content:center;color:#2a2a2a;font-size:14px}
+  #dim.on{display:flex}
+  .hint{font-size:13px;color:var(--sub);max-width:340px}
+</style>
+</head>
+<body>
+
+<section class="screen on" id="home">
+  <h1>우리집 홈캠</h1>
+  <p>한 기기는 카메라로, 다른 기기는 보기용으로 열어 주세요.<br>영상은 두 기기 사이로 직접 전송됩니다.</p>
+  <button class="primary" id="goCam">📷 이 기기를 카메라로 사용</button>
+  <button id="goView">👀 이 기기에서 보기</button>
+  <p class="hint">카메라 기기는 충전기를 꽂고 화면을 켜 둔 채 사용하세요.</p>
+</section>
+
+<section class="screen" id="camScreen">
+  <h1>카메라 모드</h1>
+  <video id="camPreview" autoplay playsinline muted></video>
+  <p>보기용 기기에 아래 코드를 입력하세요</p>
+  <div class="code" id="camCode">------</div>
+  <div class="row"><span class="pill" id="camStatus">준비 중…</span><span class="pill" id="viewers">시청 0명</span></div>
+  <div class="row">
+    <button class="small" id="dimBtn">화면 어둡게</button>
+    <button class="small" id="flipBtn">전/후면 전환</button>
+  </div>
+  <button class="small" id="camBack">종료</button>
+  <p class="hint" id="camHint"></p>
+</section>
+
+<section class="screen" id="viewScreen">
+  <video id="remote" autoplay playsinline muted></video>
+  <div class="bar">
+    <div class="row"><span class="pill" id="viewStatus">연결 전</span></div>
+    <div class="row">
+      <label>밝기 <input type="range" id="bright" min="1" max="3" step="0.05" value="1"></label>
+      <button class="small" id="muteBtn">🔇 소리 켜기</button>
+      <button class="small" id="viewBack">나가기</button>
+    </div>
+  </div>
+</section>
+
+<section class="screen" id="joinScreen">
+  <h1>보기 모드</h1>
+  <p>카메라 기기에 표시된 코드를 입력하세요</p>
+  <input type="text" id="joinCode" maxlength="8" autocomplete="off" autocapitalize="characters" placeholder="코드">
+  <button class="primary" id="joinBtn">연결</button>
+  <button class="small" id="joinBack">뒤로</button>
+</section>
+
+<div id="dim">화면을 탭하면 밝아집니다</div>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(function(){
+  var $ = function(id){return document.getElementById(id)};
+  var ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  var PREFIX = "hc-baby-";
+  var peer = null, stream = null, wakeLock = null, facing = "environment";
+  var viewerCalls = [], retryTimer = null, leaving = false;
+
+  function show(id){
+    ["home","camScreen","viewScreen","joinScreen"].forEach(function(s){$(s).classList.toggle("on", s===id)});
+  }
+  function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
+  function randCode(){
+    var a=new Uint8Array(8);crypto.getRandomValues(a);
+    return Array.prototype.map.call(a,function(x){return ALPHABET[x%ALPHABET.length]}).join("");
+  }
+  function setPill(el,text,cls){el.textContent=text;el.className="pill "+(cls||"")}
+
+  async function keepAwake(){
+    try{ if("wakeLock" in navigator){ wakeLock = await navigator.wakeLock.request("screen"); } }catch(e){}
+  }
+  document.addEventListener("visibilitychange", function(){
+    if(document.visibilityState==="visible" && ($("camScreen").classList.contains("on")||$("viewScreen").classList.contains("on"))) keepAwake();
+  });
+
+  /* ---------- 카메라 ---------- */
+  async function startCamera(){
+    leaving=false;
+    show("camScreen");
+    var hint=$("camHint");
+    if(!window.isSecureContext||!navigator.mediaDevices){
+      setPill($("camStatus"),"HTTPS 필요","bad");hint.textContent="카메라는 https 주소에서만 사용할 수 있어요.";return;
+    }
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({
+        video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24}},
+        audio:{echoCancellation:true,noiseSuppression:true}
+      });
+    }catch(e){
+      setPill($("camStatus"),"카메라 권한 필요","bad");hint.textContent="설정 → Safari에서 카메라/마이크를 허용해 주세요.";return;
+    }
+    $("camPreview").srcObject = stream;
+    keepAwake();
+    var id = store("hc_id");
+    if(!id){id=randCode();store("hc_id",id)}
+    $("camCode").textContent = id;
+    openPeer(id);
+  }
+  function openPeer(id){
+    if(peer){try{peer.destroy()}catch(e){}}
+    peer = new Peer(PREFIX+id);
+    peer.on("open", function(){setPill($("camStatus"),"대기 중","ok")});
+    peer.on("call", function(call){
+      call.answer(stream);
+      viewerCalls.push(call);
+      updateViewers();
+      var done=function(){viewerCalls=viewerCalls.filter(function(c){return c!==call});updateViewers()};
+      call.on("close",done);call.on("error",done);
+    });
+    peer.on("disconnected", function(){try{peer.reconnect()}catch(e){}});
+    peer.on("error", function(err){
+      if(err.type==="unavailable-id"){
+        setPill($("camStatus"),"이전 연결 정리 중…");
+        setTimeout(function(){if(!leaving)openPeer(id)},4000);
+      }else{
+        setPill($("camStatus"),"네트워크 확인 필요","bad");
+        setTimeout(function(){if(!leaving)openPeer(id)},5000);
+      }
+    });
+  }
+  function updateViewers(){
+    $("viewers").textContent="시청 "+viewerCalls.length+"명";
+    if(viewerCalls.length) setPill($("camStatus"),"송출 중","ok");
+    else if(peer&&peer.open) setPill($("camStatus"),"대기 중","ok");
+  }
+  function stopCamera(){
+    leaving=true;
+    viewerCalls.forEach(function(c){try{c.close()}catch(e){}});viewerCalls=[];
+    if(peer){try{peer.destroy()}catch(e){}peer=null}
+    if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}
+    if(wakeLock){try{wakeLock.release()}catch(e){}wakeLock=null}
+    $("dim").classList.remove("on");
+    show("home");
+  }
+  $("goCam").onclick=startCamera;
+  $("camBack").onclick=stopCamera;
+  $("dimBtn").onclick=function(){$("dim").classList.add("on")};
+  $("dim").onclick=function(){$("dim").classList.remove("on")};
+  $("flipBtn").onclick=async function(){
+    facing = facing==="environment"?"user":"environment";
+    var old=stream;
+    try{
+      var ns=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}},audio:true});
+      stream=ns;$("camPreview").srcObject=ns;
+      viewerCalls.forEach(function(c){
+        var pc=c.peerConnection;if(!pc)return;
+        pc.getSenders().forEach(function(s){
+          if(!s.track)return;
+          var nt=ns.getTracks().find(function(t){return t.kind===s.track.kind});
+          if(nt)s.replaceTrack(nt);
+        });
+      });
+      if(old)old.getTracks().forEach(function(t){t.stop()});
+    }catch(e){}
+  };
+
+  /* ---------- 보기 ---------- */
+  $("goView").onclick=function(){
+    $("joinCode").value=store("hc_view")||"";
+    show("joinScreen");
+  };
+  $("joinBack").onclick=function(){show("home")};
+  $("joinBtn").onclick=function(){
+    var code=$("joinCode").value.trim().toUpperCase();
+    if(code.length<4)return;
+    store("hc_view",code);
+    startViewer(code);
+  };
+  function dummyStream(){
+    var c=document.createElement("canvas");c.width=16;c.height=16;
+    c.getContext("2d").fillRect(0,0,16,16);
+    return c.captureStream(1);
+  }
+  function startViewer(code){
+    leaving=false;
+    show("viewScreen");
+    keepAwake();
+    setPill($("viewStatus"),"연결 중…");
+    if(peer){try{peer.destroy()}catch(e){}}
+    peer=new Peer();
+    peer.on("open",function(){dial(code)});
+    peer.on("error",function(err){
+      if(leaving)return;
+      if(err.type==="peer-unavailable") setPill($("viewStatus"),"카메라를 찾는 중… (코드 확인)","bad");
+      else setPill($("viewStatus"),"네트워크 확인 필요","bad");
+      scheduleRetry(code);
+    });
+    peer.on("disconnected",function(){try{peer.reconnect()}catch(e){}});
+  }
+  function dial(code){
+    if(leaving||!peer||peer.destroyed)return;
+    var call=peer.call(PREFIX+code,dummyStream());
+    if(!call){scheduleRetry(code);return}
+    var got=false;
+    call.on("stream",function(rs){
+      got=true;
+      var v=$("remote");v.srcObject=rs;
+      v.play().catch(function(){});
+      setPill($("viewStatus"),"● 실시간 연결됨","ok");
+    });
+    var lost=function(){
+      if(leaving)return;
+      setPill($("viewStatus"),"연결 끊김 · 다시 시도 중…","bad");
+      scheduleRetry(code);
+    };
+    call.on("close",lost);call.on("error",lost);
+    setTimeout(function(){if(!got&&!leaving){try{call.close()}catch(e){}}},12000);
+  }
+  function scheduleRetry(code){
+    clearTimeout(retryTimer);
+    retryTimer=setTimeout(function(){
+      if(leaving)return;
+      if(!peer||peer.destroyed||peer.disconnected)startViewer(code);else dial(code);
+    },4000);
+  }
+  $("viewBack").onclick=function(){
+    leaving=true;clearTimeout(retryTimer);
+    if(peer){try{peer.destroy()}catch(e){}peer=null}
+    $("remote").srcObject=null;
+    if(wakeLock){try{wakeLock.release()}catch(e){}wakeLock=null}
+    show("home");
+  };
+  $("muteBtn").onclick=function(){
+    var v=$("remote");v.muted=!v.muted;
+    $("muteBtn").textContent=v.muted?"🔇 소리 켜기":"🔊 소리 끄기";
+  };
+  $("bright").oninput=function(){
+    var b=parseFloat(this.value);
+    $("remote").style.filter="brightness("+b+") contrast("+(1+(b-1)*0.25)+")";
+  };
+})();
+</script>
+</body>
+</html>
