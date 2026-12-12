@@ -23,7 +23,7 @@
 
 ## 아직 안 된 것 / 다음 할 일
 1. 실제 기기 테스트 (13 mini 카메라 ↔ 아이패드 미니/17 Pro 뷰어). 현재 코드는 실기기 미검증.
-2. 외부 네트워크(LTE)에서 보기: TURN 서버 필요(예: 무료 티어 Metered/Cloudflare). `new Peer(..., {config:{iceServers:[...]}})`.
+2. 외부 네트워크(LTE)에서 보기: 구현됨(홈 화면 "집 밖에서 보기 설정"). 사용자가 TURN 정보(iceServers JSON 또는 credentials URL)를 붙여넣으면 localStorage `hc_ice`에 저장하고 양쪽 기기가 `new Peer(..., {config:{iceServers}})`로 사용. 시청 화면에 직접/중계 연결 표시. TURN 자격 증명은 저장소에 커밋하지 말 것. 실제 LTE 환경 테스트 필요.
 3. 양방향 말하기. (움직임/큰 소리 알림과 야간 보정은 구현됨, 실기기 튜닝 필요)
 4. 홈 화면 추가용 PWA(manifest, 아이콘). 서비스 워커는 선택.
 5. 보기 코드 외에 PIN 등 추가 인증 검토.

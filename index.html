@@ -21,6 +21,7 @@
   button.tog.on{background:#3a2f1c;color:var(--accent)}
   input[type=text]{font:inherit;width:100%;max-width:340px;padding:16px;border-radius:14px;border:1px solid #333;background:var(--card);color:var(--text);font-size:22px;letter-spacing:.2em;text-align:center;text-transform:uppercase}
   select{font:inherit;font-size:13px;padding:8px 10px;border-radius:10px;border:0;background:#262628;color:var(--text)}
+  textarea{font:inherit;font-size:13px;width:100%;max-width:420px;padding:12px;border-radius:12px;border:1px solid #333;background:var(--card);color:var(--text);resize:vertical}
   .code{font-size:40px;font-weight:800;letter-spacing:.18em;color:var(--accent);margin:4px 0}
   .pill{display:inline-block;padding:6px 12px;border-radius:99px;background:var(--card);font-size:14px;color:var(--sub)}
   .pill.ok{color:var(--ok)} .pill.bad{color:var(--bad)}
@@ -47,6 +48,7 @@
   <button class="primary" id="goCam">📷 이 기기를 카메라로 사용</button>
   <button id="goView">👀 이 기기에서 보기</button>
   <p class="hint">카메라 기기는 충전기를 꽂고 화면을 켜 둔 채 사용하세요.</p>
+  <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
 </section>
 
 <section class="screen" id="camScreen">
@@ -94,6 +96,16 @@
   <button class="small" id="joinBack">뒤로</button>
 </section>
 
+<section class="screen" id="setScreen">
+  <h1>집 밖에서 보기</h1>
+  <p class="hint">집 Wi-Fi 밖(LTE 등)에서는 중계(TURN) 서버가 있어야 연결되는 경우가 많아요. 무료 TURN 서비스(예: Metered Open Relay)에 가입해 받은 정보를 아래에 붙여넣으세요. <b>카메라 기기와 보는 기기 양쪽</b>에 같은 내용을 넣어야 합니다.</p>
+  <p class="hint">붙여넣을 수 있는 것: ① iceServers 목록(JSON 배열) ② 서비스가 알려 주는 credentials 주소(https://…). 영상 중계량은 1시간에 약 0.5GB 안팎입니다.</p>
+  <textarea id="iceText" rows="6" placeholder='[{"urls":"turn:...","username":"...","credential":"..."}]  또는  https://….metered.live/api/v1/turn/credentials?apiKey=…'></textarea>
+  <div class="row"><button class="small primary" id="iceSave">저장 후 테스트</button><button class="small" id="iceClear">지우기</button></div>
+  <p class="hint" id="iceMsg"></p>
+  <button class="small" id="setBack">뒤로</button>
+</section>
+
 <div id="dim">화면을 탭하면 밝아집니다</div>
 
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -107,7 +119,7 @@
   var viewerCalls = [], retryTimer = null, leaving = false;
 
   function show(id){
-    ["home","camScreen","viewScreen","joinScreen"].forEach(function(s){$(s).classList.toggle("on", s===id)});
+    ["home","camScreen","viewScreen","joinScreen","setScreen"].forEach(function(s){$(s).classList.toggle("on", s===id)});
   }
   function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
   function randCode(){
@@ -116,6 +128,46 @@
   }
   function setPill(el,text,cls){el.textContent=text;el.className="pill "+(cls||"")}
   function clock(t){var d=new Date(t||Date.now());return ("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes()).slice(-2)}
+
+  /* ---- 집 밖 연결용 ICE(STUN/TURN) 설정. 값은 이 기기의 localStorage에만 저장 ---- */
+  var BASE_ICE=[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun.cloudflare.com:3478"}];
+  var iceCache=null, iceAt=0;
+  async function loadIce(){
+    if(iceCache&&Date.now()-iceAt<600000)return iceCache;
+    var raw=(store("hc_ice")||"").trim(), list=[], ok=true;
+    if(raw){
+      try{
+        var j;
+        if(/^https?:\/\//i.test(raw)){var r=await fetch(raw);j=await r.json()}
+        else j=JSON.parse(raw);
+        list=Array.isArray(j)?j:(j&&j.iceServers?j.iceServers:[j]);
+      }catch(e){list=[];ok=false}
+    }
+    iceCache=BASE_ICE.concat(list);iceAt=ok?Date.now():0;
+    return iceCache;
+  }
+  function testTurn(list){
+    return new Promise(function(res){
+      var found=false,pc;
+      try{pc=new RTCPeerConnection({iceServers:list})}catch(e){return res(false)}
+      var done=function(v){try{pc.close()}catch(e){}res(v)};
+      pc.createDataChannel("t");
+      pc.onicecandidate=function(e){if(e.candidate&&/ typ relay/.test(e.candidate.candidate)){found=true;done(true)}};
+      setTimeout(function(){done(found)},7000);
+      pc.createOffer().then(function(o){return pc.setLocalDescription(o)}).catch(function(){done(false)});
+    });
+  }
+  async function connType(pc){
+    try{
+      var st=await pc.getStats(),byId={},pairId=null,pair=null;
+      st.forEach(function(r){byId[r.id]=r;if(r.type==="transport"&&r.selectedCandidatePairId)pairId=r.selectedCandidatePairId});
+      pair=pairId?byId[pairId]:null;
+      if(!pair)st.forEach(function(r){if(r.type==="candidate-pair"&&r.nominated&&r.state==="succeeded")pair=r});
+      if(!pair)return "";
+      var l=byId[pair.localCandidateId],m=byId[pair.remoteCandidateId];
+      return ((l&&l.candidateType)==="relay"||(m&&m.candidateType)==="relay")?"중계":"직접";
+    }catch(e){return ""}
+  }
 
   async function keepAwake(){
     try{ if("wakeLock" in navigator){ wakeLock = await navigator.wakeLock.request("screen"); } }catch(e){}
@@ -158,12 +210,13 @@
     var id = store("hc_id");
     if(!id){id=randCode();store("hc_id",id)}
     $("camCode").textContent = id;
+    await loadIce();
     openPeer(id);
     startDetection();
   }
   function openPeer(id){
     if(peer){try{peer.destroy()}catch(e){}}
-    peer = new Peer(PREFIX+id);
+    peer = new Peer(PREFIX+id,{config:{iceServers:iceCache||BASE_ICE}});
     peer.on("open", function(){setPill($("camStatus"),"대기 중","ok")});
     peer.on("call", function(call){
       call.answer(stream);
@@ -399,15 +452,17 @@
     }catch(e){}
     dummy=s;return s;
   }
-  function startViewer(code){
+  async function startViewer(code){
     leaving=false;
     dummyStream();
     renderToggles();updateNight();
     show("viewScreen");
     keepAwake();
     setPill($("viewStatus"),"연결 중…");
-    if(peer){try{peer.destroy()}catch(e){}}
-    peer=new Peer();
+    if(peer){try{peer.destroy()}catch(e){}peer=null}
+    await loadIce();
+    if(leaving)return;
+    peer=new Peer(undefined,{config:{iceServers:iceCache||BASE_ICE}});
     peer.on("open",function(){dial(code)});
     peer.on("error",function(err){
       if(leaving)return;
@@ -443,6 +498,11 @@
       var v=$("remote");v.srcObject=rs;
       v.play().catch(function(){});
       setPill($("viewStatus"),"● 실시간 연결됨","ok");
+      setTimeout(async function(){
+        if(leaving||!call.peerConnection)return;
+        var t=await connType(call.peerConnection);
+        if(t&&!leaving)setPill($("viewStatus"),"● 실시간 연결됨 · "+t+" 연결","ok");
+      },3000);
     });
     var lost=function(){
       if(leaving)return;
@@ -472,6 +532,21 @@
     var v=$("remote");v.muted=!v.muted;v.volume=1;
     if(!v.muted)v.play().catch(function(){});
     $("muteBtn").textContent=v.muted?"🔇 소리 켜기":"🔊 소리 끄기";
+  };
+  /* ---- 집 밖에서 보기 설정 화면 ---- */
+  function iceMsg(t){$("iceMsg").textContent=t}
+  $("goSet").onclick=function(){$("iceText").value=store("hc_ice")||"";iceMsg("");show("setScreen")};
+  $("setBack").onclick=function(){show("home")};
+  $("iceClear").onclick=function(){store("hc_ice","");iceCache=null;$("iceText").value="";iceMsg("지웠어요.")};
+  $("iceSave").onclick=async function(){
+    var raw=$("iceText").value.trim();
+    store("hc_ice",raw);iceCache=null;
+    if(!raw){iceMsg("저장했어요. (중계 서버 없음)");return}
+    iceMsg("확인 중…");
+    var list=await loadIce();
+    if(list.length<=BASE_ICE.length){iceMsg("⚠️ 읽을 수 없는 형식이에요. JSON 배열이나 https 주소인지 확인해 주세요.");return}
+    var ok=await testTurn(list);
+    iceMsg(ok?"✅ 중계 서버에 연결됐어요. 다른 기기에도 같은 내용을 넣어 주세요.":"⚠️ 저장했지만 중계 서버에 연결하지 못했어요. 값을 다시 확인해 주세요.");
   };
   renderToggles();
 })();
