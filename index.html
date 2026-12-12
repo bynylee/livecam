@@ -132,6 +132,16 @@
   /* ---- 집 밖 연결용 ICE(STUN/TURN) 설정. 값은 이 기기의 localStorage에만 저장 ---- */
   var BASE_ICE=[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun.cloudflare.com:3478"}];
   var iceCache=null, iceAt=0;
+  /* 서비스 화면에서 복사한 자바스크립트 형식(따옴표 없는 키, 끝 쉼표, const x = [...])도 읽는다 */
+  function parseLoose(raw){
+    var t=raw.trim();
+    if(!/^[\[{]/.test(t)){var a=t.indexOf("["),b=t.lastIndexOf("]");if(a>=0&&b>a)t=t.slice(a,b+1)}
+    try{return JSON.parse(t)}catch(e){}
+    t=t.replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g,'$1"$2":')
+       .replace(/'([^'\\]*)'/g,'"$1"')
+       .replace(/,\s*([}\]])/g,"$1");
+    return JSON.parse(t);
+  }
   async function loadIce(){
     if(iceCache&&Date.now()-iceAt<600000)return iceCache;
     var raw=(store("hc_ice")||"").trim(), list=[], ok=true;
@@ -139,7 +149,7 @@
       try{
         var j;
         if(/^https?:\/\//i.test(raw)){var r=await fetch(raw);j=await r.json()}
-        else j=JSON.parse(raw);
+        else j=parseLoose(raw);
         list=Array.isArray(j)?j:(j&&j.iceServers?j.iceServers:[j]);
       }catch(e){list=[];ok=false}
     }
