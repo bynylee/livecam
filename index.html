@@ -17,18 +17,23 @@
   button{font:inherit;border:0;border-radius:16px;padding:16px 22px;background:var(--card);color:var(--text);font-size:17px;font-weight:600;width:100%;max-width:340px}
   button.primary{background:var(--accent);color:#2a1d0a}
   button.small{width:auto;padding:10px 16px;font-size:14px;border-radius:12px}
+  button.tog{width:auto;padding:9px 12px;font-size:13px;border-radius:12px;background:#262628;color:var(--sub)}
+  button.tog.on{background:#3a2f1c;color:var(--accent)}
   input[type=text]{font:inherit;width:100%;max-width:340px;padding:16px;border-radius:14px;border:1px solid #333;background:var(--card);color:var(--text);font-size:22px;letter-spacing:.2em;text-align:center;text-transform:uppercase}
+  select{font:inherit;font-size:13px;padding:8px 10px;border-radius:10px;border:0;background:#262628;color:var(--text)}
   .code{font-size:40px;font-weight:800;letter-spacing:.18em;color:var(--accent);margin:4px 0}
   .pill{display:inline-block;padding:6px 12px;border-radius:99px;background:var(--card);font-size:14px;color:var(--sub)}
   .pill.ok{color:var(--ok)} .pill.bad{color:var(--bad)}
   video{background:#000}
   #camPreview{width:100%;max-width:340px;border-radius:16px;aspect-ratio:3/4;object-fit:cover}
-  #viewScreen{padding:0;justify-content:flex-start;gap:0}
-  #remote{width:100%;flex:1;min-height:0;object-fit:contain;max-height:calc(100vh - 150px)}
-  .bar{width:100%;padding:12px 16px max(14px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px;background:#0b0b0b}
-  .row{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
+  #viewScreen{padding:0;justify-content:flex-start;gap:0;height:100vh;height:100dvh;position:relative}
+  #remote{width:100%;flex:1;min-height:0;object-fit:contain;transition:filter .6s}
+  .bar{width:100%;padding:10px 12px max(12px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px;background:#0b0b0b}
+  .row{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
   .row label{font-size:13px;color:var(--sub)}
-  input[type=range]{width:120px}
+  input[type=range]{width:110px}
+  #alertBar{position:absolute;left:12px;right:12px;top:max(12px,env(safe-area-inset-top));padding:12px 14px;border-radius:14px;background:rgba(229,100,91,.94);color:#fff;font-weight:700;font-size:16px;display:none;z-index:5}
+  #alertBar.on{display:block}
   #dim{position:fixed;inset:0;background:#000;z-index:10;display:none;align-items:center;justify-content:center;color:#2a2a2a;font-size:14px}
   #dim.on{display:flex}
   .hint{font-size:13px;color:var(--sub);max-width:340px}
@@ -50,6 +55,7 @@
   <p>보기용 기기에 아래 코드를 입력하세요</p>
   <div class="code" id="camCode">------</div>
   <div class="row"><span class="pill" id="camStatus">준비 중…</span><span class="pill" id="viewers">시청 0명</span></div>
+  <div class="row"><span class="pill" id="detPill">감지: 움직임 · 소리</span></div>
   <div class="row">
     <button class="small" id="dimBtn">화면 어둡게</button>
     <button class="small" id="flipBtn">전/후면 전환</button>
@@ -59,11 +65,21 @@
 </section>
 
 <section class="screen" id="viewScreen">
+  <div id="alertBar"></div>
   <video id="remote" autoplay playsinline muted></video>
   <div class="bar">
-    <div class="row"><span class="pill" id="viewStatus">연결 전</span></div>
+    <div class="row"><span class="pill" id="viewStatus">연결 전</span><span class="pill" id="lastAlert">알림 없음</span></div>
     <div class="row">
+      <button class="tog" id="tgNight">🌙 야간 보정</button>
+      <button class="tog" id="tgMotion">🏃 움직임</button>
+      <button class="tog" id="tgCry">😭 울음/큰 소리</button>
+      <button class="tog" id="tgBeep">🔔 알림음</button>
+    </div>
+    <div class="row">
+      <select id="sens"><option value="0">민감도 낮음</option><option value="1">민감도 보통</option><option value="2">민감도 높음</option></select>
       <label>밝기 <input type="range" id="bright" min="1" max="3" step="0.05" value="1"></label>
+    </div>
+    <div class="row">
       <button class="small" id="muteBtn">🔇 소리 켜기</button>
       <button class="small" id="viewBack">나가기</button>
     </div>
@@ -86,6 +102,7 @@
   var $ = function(id){return document.getElementById(id)};
   var ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
   var PREFIX = "hc-baby-";
+  var AC = window.AudioContext || window.webkitAudioContext;
   var peer = null, stream = null, wakeLock = null, facing = "environment";
   var viewerCalls = [], retryTimer = null, leaving = false;
 
@@ -98,26 +115,40 @@
     return Array.prototype.map.call(a,function(x){return ALPHABET[x%ALPHABET.length]}).join("");
   }
   function setPill(el,text,cls){el.textContent=text;el.className="pill "+(cls||"")}
+  function clock(t){var d=new Date(t||Date.now());return ("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes()).slice(-2)}
 
   async function keepAwake(){
     try{ if("wakeLock" in navigator){ wakeLock = await navigator.wakeLock.request("screen"); } }catch(e){}
   }
   document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState==="visible" && ($("camScreen").classList.contains("on")||$("viewScreen").classList.contains("on"))) keepAwake();
+    if(document.visibilityState==="visible"){
+      if($("camScreen").classList.contains("on")||$("viewScreen").classList.contains("on")) keepAwake();
+      if(camCtx&&camCtx.resume)camCtx.resume();
+      if(audioCtx&&audioCtx.resume)audioCtx.resume();
+    }
   });
 
-  /* ---------- 카메라 ---------- */
+  /* ================= 카메라 ================= */
+  var camCtx=null, analyser=null, conns=[];
+  var cfg={motion:true,cry:true,sens:1};
+  var lastAlertAt={motion:0,cry:0};
+  var motionTimer=null, cryTimer=null, prevGray=null, motionHits=0, noiseDb=null, cryWin=[];
+  var COOLDOWN=30000;
+
   async function startCamera(){
     leaving=false;
     show("camScreen");
     var hint=$("camHint");
+    hint.textContent="";
+    /* 오디오 분석용 컨텍스트는 탭한 직후에 만들어야 iOS에서 동작한다 */
+    try{camCtx=camCtx||new AC();if(camCtx.resume)camCtx.resume()}catch(e){camCtx=null}
     if(!window.isSecureContext||!navigator.mediaDevices){
       setPill($("camStatus"),"HTTPS 필요","bad");hint.textContent="카메라는 https 주소에서만 사용할 수 있어요.";return;
     }
     try{
       stream = await navigator.mediaDevices.getUserMedia({
         video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24}},
-        audio:{echoCancellation:true,noiseSuppression:true}
+        audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false}
       });
     }catch(e){
       setPill($("camStatus"),"카메라 권한 필요","bad");hint.textContent="설정 → Safari에서 카메라/마이크를 허용해 주세요.";return;
@@ -128,6 +159,7 @@
     if(!id){id=randCode();store("hc_id",id)}
     $("camCode").textContent = id;
     openPeer(id);
+    startDetection();
   }
   function openPeer(id){
     if(peer){try{peer.destroy()}catch(e){}}
@@ -139,6 +171,20 @@
       updateViewers();
       var done=function(){viewerCalls=viewerCalls.filter(function(c){return c!==call});updateViewers()};
       call.on("close",done);call.on("error",done);
+    });
+    peer.on("connection", function(conn){
+      conns.push(conn);
+      conn.on("data", function(d){
+        if(d&&d.type==="cfg"){
+          cfg.motion=!!d.motion;cfg.cry=!!d.cry;
+          cfg.sens=Math.max(0,Math.min(2,parseInt(d.sens,10)||0));
+          prevGray=null;motionHits=0;cryWin=[];
+          var on=[];if(cfg.motion)on.push("움직임");if(cfg.cry)on.push("소리");
+          $("detPill").textContent="감지: "+(on.join(" · ")||"꺼짐");
+        }
+      });
+      var gone=function(){conns=conns.filter(function(c){return c!==conn})};
+      conn.on("close",gone);conn.on("error",gone);
     });
     peer.on("disconnected", function(){try{peer.reconnect()}catch(e){}});
     peer.on("error", function(err){
@@ -156,9 +202,69 @@
     if(viewerCalls.length) setPill($("camStatus"),"송출 중","ok");
     else if(peer&&peer.open) setPill($("camStatus"),"대기 중","ok");
   }
+
+  /* ---- 움직임 / 울음 감지 (카메라 기기에서 계산, 결과만 시청 기기로 전달) ---- */
+  function broadcast(msg){conns.forEach(function(c){try{if(c.open)c.send(msg)}catch(e){}})}
+  function raise(kind){
+    var now=Date.now();
+    if(now-lastAlertAt[kind]<COOLDOWN)return;
+    lastAlertAt[kind]=now;
+    broadcast({type:"alert",kind:kind,t:now});
+    $("camHint").textContent="마지막 알림: "+(kind==="motion"?"움직임":"울음/큰 소리")+" "+clock(now);
+  }
+  var mc=document.createElement("canvas");mc.width=64;mc.height=48;
+  var mx=mc.getContext("2d",{willReadFrequently:true});
+  function motionTick(){
+    var v=$("camPreview");
+    if(!cfg.motion||v.readyState<2||!v.videoWidth){prevGray=null;return}
+    var g,i,n=64*48;
+    try{mx.drawImage(v,0,0,64,48);var px=mx.getImageData(0,0,64,48).data;g=new Float32Array(n);
+      for(i=0;i<n;i++)g[i]=0.299*px[i*4]+0.587*px[i*4+1]+0.114*px[i*4+2];}catch(e){return}
+    if(prevGray){
+      var m=0;for(i=0;i<n;i++)m+=g[i]-prevGray[i];m/=n;          /* 전체 밝기 변화(자동 노출)는 무시 */
+      var cnt=0;for(i=0;i<n;i++){if(Math.abs(g[i]-prevGray[i]-m)>22)cnt++}
+      var thr=[0.05,0.03,0.015][cfg.sens];
+      if(cnt/n>thr){motionHits++;if(motionHits>=2){raise("motion");motionHits=0}}
+      else motionHits=Math.max(0,motionHits-1);
+    }
+    prevGray=g;
+  }
+  function connectAnalyser(){
+    analyser=null;
+    if(!camCtx||!stream)return;
+    var at=stream.getAudioTracks();if(!at.length)return;
+    try{
+      var src=camCtx.createMediaStreamSource(new MediaStream(at));
+      analyser=camCtx.createAnalyser();analyser.fftSize=2048;
+      src.connect(analyser);                               /* 출력에는 연결하지 않아 울림 없음 */
+    }catch(e){analyser=null}
+  }
+  function cryTick(){
+    if(!cfg.cry||!analyser)return;
+    var buf=new Float32Array(analyser.fftSize);analyser.getFloatTimeDomainData(buf);
+    var s=0;for(var i=0;i<buf.length;i++)s+=buf[i]*buf[i];
+    var db=20*Math.log10(Math.sqrt(s/buf.length)+1e-8);
+    if(noiseDb===null)noiseDb=db;
+    var margin=[16,12,8][cfg.sens];
+    var loud=db>Math.max(noiseDb+margin,-50);
+    if(!loud)noiseDb+= (db-noiseDb)*(db<noiseDb?0.1:0.02);   /* 주변 소음 기준선을 천천히 따라감 */
+    cryWin.push(loud);if(cryWin.length>12)cryWin.shift();
+    var c=0;cryWin.forEach(function(x){if(x)c++});
+    if(c>=6){raise("cry");cryWin=[]}
+  }
+  function startDetection(){
+    stopDetection();
+    prevGray=null;motionHits=0;noiseDb=null;cryWin=[];
+    connectAnalyser();
+    motionTimer=setInterval(motionTick,500);
+    cryTimer=setInterval(cryTick,250);
+  }
+  function stopDetection(){clearInterval(motionTimer);clearInterval(cryTimer);motionTimer=cryTimer=null;analyser=null}
+
   function stopCamera(){
     leaving=true;
-    viewerCalls.forEach(function(c){try{c.close()}catch(e){}});viewerCalls=[];
+    stopDetection();
+    viewerCalls.forEach(function(c){try{c.close()}catch(e){}});viewerCalls=[];conns=[];
     if(peer){try{peer.destroy()}catch(e){}peer=null}
     if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}
     if(wakeLock){try{wakeLock.release()}catch(e){}wakeLock=null}
@@ -173,7 +279,7 @@
     facing = facing==="environment"?"user":"environment";
     var old=stream;
     try{
-      var ns=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}},audio:true});
+      var ns=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}},audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false}});
       stream=ns;$("camPreview").srcObject=ns;
       viewerCalls.forEach(function(c){
         var pc=c.peerConnection;if(!pc)return;
@@ -184,10 +290,88 @@
         });
       });
       if(old)old.getTracks().forEach(function(t){t.stop()});
+      prevGray=null;connectAnalyser();
     }catch(e){}
   };
 
-  /* ---------- 보기 ---------- */
+  /* ================= 보기 ================= */
+  var audioCtx=null, dummy=null, dataConn=null, dataTimer=null;
+  var set={night:false,motion:true,cry:true,beep:true,sens:1};
+  try{var sv=JSON.parse(store("hc_set")||"null");if(sv)for(var k in set)if(k in sv)set[k]=sv[k]}catch(e){}
+  var manualGain=1, autoGain=1, nightTimer=null, alertHide=null;
+
+  function saveSet(){store("hc_set",JSON.stringify(set))}
+  function renderToggles(){
+    $("tgNight").classList.toggle("on",set.night);
+    $("tgMotion").classList.toggle("on",set.motion);
+    $("tgCry").classList.toggle("on",set.cry);
+    $("tgBeep").classList.toggle("on",set.beep);
+    $("sens").value=String(set.sens);
+  }
+  function sendCfg(){
+    if(dataConn&&dataConn.open){try{dataConn.send({type:"cfg",motion:set.motion,cry:set.cry,sens:set.sens})}catch(e){}}
+  }
+  ["Night","Motion","Cry","Beep"].forEach(function(n){
+    $("tg"+n).onclick=function(){
+      var k=n.toLowerCase();set[k]=!set[k];saveSet();renderToggles();
+      if(k==="night")updateNight();
+      if(k==="beep"&&set.beep)beep();
+      sendCfg();
+    };
+  });
+  $("sens").onchange=function(){set.sens=parseInt(this.value,10);saveSet();sendCfg()};
+
+  /* 야간 보정: 화면이 어두울수록 밝기를 자동으로 올린다(시청 기기에서만 처리) */
+  var nc=document.createElement("canvas");nc.width=32;nc.height=18;
+  var nx=nc.getContext("2d",{willReadFrequently:true});
+  function applyFilter(){
+    var total=(set.night?autoGain:1)*manualGain;
+    var contrast=Math.min(1.35,1+(total-1)*0.2);
+    $("remote").style.filter=total>1.01?"brightness("+total.toFixed(2)+") contrast("+contrast.toFixed(2)+")":"none";
+  }
+  function nightTick(){
+    var v=$("remote");
+    if(!set.night||v.readyState<2||!v.videoWidth)return;
+    try{
+      nx.drawImage(v,0,0,32,18);var d=nx.getImageData(0,0,32,18).data,s=0,n=32*18;
+      for(var i=0;i<n;i++)s+=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
+      var mean=s/n;
+      var want=Math.max(1,Math.min(3.5,100/Math.max(mean,6)));
+      autoGain+=(want-autoGain)*0.25;
+      applyFilter();
+    }catch(e){}
+  }
+  function updateNight(){
+    clearInterval(nightTimer);nightTimer=null;
+    if(set.night){nightTimer=setInterval(nightTick,600)}
+    else{autoGain=1}
+    applyFilter();
+  }
+  $("bright").oninput=function(){manualGain=parseFloat(this.value);applyFilter()};
+
+  /* 알림 표시 + 알림음 */
+  function beep(){
+    if(!audioCtx)return;
+    try{
+      if(audioCtx.resume)audioCtx.resume();
+      [0,0.35].forEach(function(dt){
+        var o=audioCtx.createOscillator(),g=audioCtx.createGain(),t=audioCtx.currentTime+dt;
+        o.type="triangle";o.frequency.value=880;
+        g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.35,t+0.03);g.gain.exponentialRampToValueAtTime(0.0001,t+0.28);
+        o.connect(g);g.connect(audioCtx.destination);o.start(t);o.stop(t+0.3);
+      });
+    }catch(e){}
+  }
+  function showAlert(kind,t){
+    var label=kind==="motion"?"👶 움직임 감지":"🔊 울음/큰 소리 감지";
+    var text=label+" · "+clock(t);
+    var bar=$("alertBar");bar.textContent=text;bar.classList.add("on");
+    clearTimeout(alertHide);alertHide=setTimeout(function(){bar.classList.remove("on")},10000);
+    setPill($("lastAlert"),"마지막 "+clock(t)+(kind==="motion"?" 움직임":" 소리"),"bad");
+    if(set.beep)beep();
+    try{if(navigator.vibrate)navigator.vibrate([200,100,200])}catch(e){}
+  }
+
   $("goView").onclick=function(){
     $("joinCode").value=store("hc_view")||"";
     show("joinScreen");
@@ -200,26 +384,25 @@
     startViewer(code);
   };
   /* 보기 쪽이 보내는 가짜 스트림. 오디오 트랙도 있어야 카메라의 소리가 되돌아온다. */
-  var dummy=null;
   function dummyStream(){
     if(dummy)return dummy;
     var c=document.createElement("canvas");c.width=16;c.height=16;
     c.getContext("2d").fillRect(0,0,16,16);
     var s=c.captureStream(1);
     try{
-      var AC=window.AudioContext||window.webkitAudioContext;
-      var actx=new AC();
-      var d=actx.createMediaStreamDestination();
-      var o=actx.createOscillator(),g=actx.createGain();
+      audioCtx=new AC();
+      var d=audioCtx.createMediaStreamDestination();
+      var o=audioCtx.createOscillator(),g=audioCtx.createGain();
       g.gain.value=0;o.connect(g);g.connect(d);o.start();
       d.stream.getAudioTracks().forEach(function(t){s.addTrack(t)});
-      if(actx.resume)actx.resume();
+      if(audioCtx.resume)audioCtx.resume();
     }catch(e){}
     dummy=s;return s;
   }
   function startViewer(code){
     leaving=false;
     dummyStream();
+    renderToggles();updateNight();
     show("viewScreen");
     keepAwake();
     setPill($("viewStatus"),"연결 중…");
@@ -234,10 +417,26 @@
     });
     peer.on("disconnected",function(){try{peer.reconnect()}catch(e){}});
   }
+  function openData(code){
+    clearTimeout(dataTimer);
+    if(dataConn){try{dataConn.close()}catch(e){}dataConn=null}
+    if(leaving||!peer||peer.destroyed)return;
+    var conn=peer.connect(PREFIX+code,{reliable:true});
+    dataConn=conn;
+    conn.on("open",sendCfg);
+    conn.on("data",function(d){if(d&&d.type==="alert")showAlert(d.kind,d.t)});
+    var lost=function(){
+      if(dataConn!==conn||leaving)return;
+      dataConn=null;
+      dataTimer=setTimeout(function(){openData(code)},5000);
+    };
+    conn.on("close",lost);conn.on("error",lost);
+  }
   function dial(code){
     if(leaving||!peer||peer.destroyed)return;
     var call=peer.call(PREFIX+code,dummyStream());
     if(!call){scheduleRetry(code);return}
+    openData(code);
     var got=false;
     call.on("stream",function(rs){
       got=true;
@@ -261,9 +460,11 @@
     },4000);
   }
   $("viewBack").onclick=function(){
-    leaving=true;clearTimeout(retryTimer);
+    leaving=true;clearTimeout(retryTimer);clearTimeout(dataTimer);clearInterval(nightTimer);
+    if(dataConn){try{dataConn.close()}catch(e){}dataConn=null}
     if(peer){try{peer.destroy()}catch(e){}peer=null}
-    $("remote").srcObject=null;
+    $("remote").srcObject=null;$("remote").style.filter="none";
+    $("alertBar").classList.remove("on");
     if(wakeLock){try{wakeLock.release()}catch(e){}wakeLock=null}
     show("home");
   };
@@ -272,10 +473,7 @@
     if(!v.muted)v.play().catch(function(){});
     $("muteBtn").textContent=v.muted?"🔇 소리 켜기":"🔊 소리 끄기";
   };
-  $("bright").oninput=function(){
-    var b=parseFloat(this.value);
-    $("remote").style.filter="brightness("+b+") contrast("+(1+(b-1)*0.25)+")";
-  };
+  renderToggles();
 })();
 </script>
 </body>
