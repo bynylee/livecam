@@ -39,6 +39,13 @@
   #dim{position:fixed;inset:0;background:#000;z-index:10;display:none;align-items:center;justify-content:center;color:#2a2a2a;font-size:14px}
   #dim.on{display:flex}
   .hint{font-size:13px;color:var(--sub);max-width:340px}
+  h2{font-size:16px;margin:8px 0 0}
+  #recScreen{position:fixed;inset:0;z-index:8;background:var(--bg);overflow:auto;display:none;flex-direction:column;align-items:center;gap:12px;padding:max(20px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom));text-align:center}
+  #recScreen.on{display:flex}
+  #recPlayer{width:100%;max-width:420px;border-radius:12px;background:#000;min-height:120px}
+  .list{width:100%;display:flex;flex-direction:column;gap:6px;align-items:center}
+  .rrow{display:flex;gap:6px;align-items:center;justify-content:space-between;width:100%;max-width:420px;padding:8px 10px;border-radius:12px;background:var(--card);font-size:13px;text-align:left}
+  .rrow button{width:auto;padding:6px 10px;font-size:14px;border-radius:10px;background:#262628}
 </style>
 </head>
 <body>
@@ -50,7 +57,7 @@
   <button id="goView">👀 이 기기에서 보기</button>
   <p class="hint">카메라 기기는 충전기를 꽂고 화면을 켜 둔 채 사용하세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.3.3</p>
+  <p class="hint" id="appVer">v1.4.0</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -60,6 +67,11 @@
   <div class="code" id="camCode">------</div>
   <div class="row"><span class="pill" id="camStatus">준비 중…</span><span class="pill" id="viewers">시청 0명</span></div>
   <div class="row"><span class="pill" id="detPill">감지: 움직임 · 소리</span></div>
+  <div class="row">
+    <button class="tog on" id="recLoopBtn">⏺ 상시 녹화(최근 10분)</button>
+    <button class="tog on" id="recEvtBtn">🎬 이벤트 클립(20초)</button>
+  </div>
+  <div class="row"><span class="pill" id="recPill">녹화 준비</span><button class="small" id="recOpen">📂 녹화 보기</button></div>
   <div class="row">
     <button class="small" id="dimBtn">화면 어둡게</button>
     <button class="small" id="flipBtn">전/후면 전환</button>
@@ -109,6 +121,18 @@
   <p class="hint" id="iceMsg"></p>
   <button class="small" id="setBack">뒤로</button>
 </section>
+
+<div id="recScreen">
+  <h1>녹화 보기</h1>
+  <video id="recPlayer" controls playsinline></video>
+  <h2>이벤트 클립 (감지 직후 20초)</h2>
+  <div class="list" id="evList"></div>
+  <h2>상시 녹화 (최근 10분, 1분 조각)</h2>
+  <button class="small" id="playLoop">▶ 처음부터 이어서 재생</button>
+  <div class="list" id="loopList"></div>
+  <p class="hint">영상은 이 기기 안에만 저장됩니다. 💾를 누르면 파일로 내보낼 수 있어요.</p>
+  <button class="small" id="recBack">닫기</button>
+</div>
 
 <div id="dim">화면을 탭하면 밝아집니다</div>
 
@@ -227,6 +251,7 @@
     await loadIce();
     openPeer(id);
     startDetection();
+    startRec();
   }
   function openPeer(id){
     if(peer){try{peer.destroy()}catch(e){}}
@@ -278,6 +303,7 @@
     if(now-lastAlertAt[kind]<COOLDOWN)return;
     lastAlertAt[kind]=now;
     broadcast({type:"alert",kind:kind,t:now});
+    startEventClip(kind);
     $("camHint").textContent="마지막 알림: "+(kind==="motion"?"움직임":"울음/큰 소리")+" "+clock(now);
   }
   var mc=document.createElement("canvas");mc.width=64;mc.height=48;
@@ -329,8 +355,175 @@
   }
   function stopDetection(){clearInterval(motionTimer);clearInterval(cryTimer);motionTimer=cryTimer=null;analyser=null}
 
+  /* ---- 녹화(이 카메라 기기 안에 저장): 상시 녹화는 1분 조각 10개를 돌려 쓰고, 이벤트 클립은 감지 직후 20초 ---- */
+  var LOOP_SEG_MS=60000, LOOP_KEEP=10, EVT_MS=20000, EVT_KEEP=100;
+  var REC={mime:null,loopOn:store("hc_rec_loop")!=="0",evtOn:store("hc_rec_evt")!=="0",loopRec:null,loopTimer:null,evRec:null,statTimer:null};
+  var dbp=null;
+  function idb(){
+    if(!dbp)dbp=new Promise(function(res,rej){
+      var r=indexedDB.open("homecam",1);
+      r.onupgradeneeded=function(){var d=r.result;d.createObjectStore("loop",{keyPath:"id",autoIncrement:true});d.createObjectStore("events",{keyPath:"id",autoIncrement:true})};
+      r.onsuccess=function(){res(r.result)};r.onerror=function(){rej(r.error)};
+    });
+    return dbp;
+  }
+  function dbDo(name,mode,fn){
+    return idb().then(function(db){return new Promise(function(res,rej){
+      var t=db.transaction(name,mode),req=fn(t.objectStore(name));
+      t.oncomplete=function(){res(req&&req.result)};t.onerror=t.onabort=function(){rej(t.error)};
+    })});
+  }
+  function trim(name,keep){
+    return dbDo(name,"readonly",function(s){return s.getAllKeys()}).then(function(keys){
+      var extra=keys.slice(0,Math.max(0,keys.length-keep));
+      if(!extra.length)return null;
+      return dbDo(name,"readwrite",function(s){extra.forEach(function(k){s.delete(k)});return null});
+    });
+  }
+  function pickMime(){
+    if(!window.MediaRecorder||!window.indexedDB)return null;
+    var c=["video/mp4","video/webm;codecs=vp8,opus","video/webm"];
+    for(var i=0;i<c.length;i++){try{if(MediaRecorder.isTypeSupported(c[i]))return c[i]}catch(e){}}
+    return "";
+  }
+  function recordFor(ms,onBlob){
+    if(!stream||REC.mime===null)return null;
+    var rec,chunks=[],t0=Date.now();
+    try{
+      var o={videoBitsPerSecond:1000000,audioBitsPerSecond:64000};
+      if(REC.mime)o.mimeType=REC.mime;
+      rec=new MediaRecorder(stream,o);
+    }catch(e){return null}
+    rec.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data)};
+    rec.onstop=function(){
+      if(chunks.length)onBlob(new Blob(chunks,{type:rec.mimeType||REC.mime||"video/mp4"}),t0,Date.now()-t0);
+    };
+    try{rec.start()}catch(e){return null}
+    setTimeout(function(){try{if(rec.state!=="inactive")rec.stop()}catch(e){}},ms);
+    return rec;
+  }
+  function recFail(msg){setPill($("recPill"),msg,"bad")}
+  function saveLoop(b,t0,dur){
+    if(dur<3000)return;
+    dbDo("loop","readwrite",function(s){return s.add({t:t0,dur:dur,mime:b.type,blob:b})})
+      .then(function(){return trim("loop",LOOP_KEEP)}).then(updateRecStatus)
+      .catch(function(){recFail("저장 실패 · 용량 확인")});
+  }
+  function loopStep(){   /* 새 조각을 0.2초 먼저 시작해 겹치게 하여 끊김을 줄인다 */
+    clearTimeout(REC.loopTimer);
+    if(!stream||!REC.loopOn||leaving)return;
+    REC.loopRec=recordFor(LOOP_SEG_MS,saveLoop);
+    REC.loopTimer=setTimeout(loopStep,LOOP_SEG_MS-200);
+  }
+  function stopLoop(){
+    clearTimeout(REC.loopTimer);REC.loopTimer=null;
+    if(REC.loopRec){try{if(REC.loopRec.state!=="inactive")REC.loopRec.stop()}catch(e){}REC.loopRec=null}
+  }
+  function startEventClip(kind){
+    if(!REC.evtOn||!stream||REC.evRec||REC.mime===null)return;
+    var rec=recordFor(EVT_MS,function(b,t0,dur){
+      dbDo("events","readwrite",function(s){return s.add({t:t0,dur:dur,kind:kind,mime:b.type,blob:b})})
+        .then(function(){return trim("events",EVT_KEEP)}).then(updateRecStatus)
+        .catch(function(){recFail("클립 저장 실패 · 용량 확인")});
+    });
+    if(!rec)return;
+    REC.evRec=rec;
+    rec.addEventListener("stop",function(){REC.evRec=null});
+  }
+  function updateRecStatus(){
+    if(REC.mime===null)return;
+    Promise.all([dbDo("loop","readonly",function(s){return s.count()}),dbDo("events","readonly",function(s){return s.count()})])
+      .then(function(c){
+        setPill($("recPill"),"상시 "+(REC.loopOn?"⏺ "+c[0]+"/"+LOOP_KEEP:"꺼짐")+" · 클립 "+(REC.evtOn?c[1]+"개":"꺼짐"),REC.loopOn?"ok":"");
+      }).catch(function(){});
+  }
+  function renderRecToggles(){
+    $("recLoopBtn").classList.toggle("on",REC.loopOn);
+    $("recEvtBtn").classList.toggle("on",REC.evtOn);
+  }
+  function startRec(){
+    REC.mime=pickMime();
+    renderRecToggles();
+    if(REC.mime===null){setPill($("recPill"),"이 기기/브라우저는 녹화 미지원");return}
+    loopStep();
+    clearInterval(REC.statTimer);REC.statTimer=setInterval(updateRecStatus,20000);
+    updateRecStatus();
+  }
+  function stopRec(){
+    stopLoop();
+    if(REC.evRec){try{REC.evRec.stop()}catch(e){}}
+    clearInterval(REC.statTimer);
+  }
+  function restartRec(){stopLoop();setTimeout(loopStep,300)}
+  $("recLoopBtn").onclick=function(){
+    REC.loopOn=!REC.loopOn;store("hc_rec_loop",REC.loopOn?"1":"0");renderRecToggles();
+    if(REC.loopOn&&stream)loopStep();else stopLoop();
+    updateRecStatus();
+  };
+  $("recEvtBtn").onclick=function(){
+    REC.evtOn=!REC.evtOn;store("hc_rec_evt",REC.evtOn?"1":"0");renderRecToggles();updateRecStatus();
+  };
+
+  /* 녹화 보기 */
+  var playUrl=null;
+  function playBlob(b,onend){
+    var p=$("recPlayer");
+    if(playUrl)URL.revokeObjectURL(playUrl);
+    playUrl=URL.createObjectURL(b);p.onended=onend||null;p.src=playUrl;
+    p.play().catch(function(){});
+  }
+  function playSeq(list,i){if(i<list.length)playBlob(list[i].blob,function(){playSeq(list,i+1)})}
+  function fmtT(t){var d=new Date(t);return ("0"+(d.getMonth()+1)).slice(-2)+"/"+("0"+d.getDate()).slice(-2)+" "+clock(t)+":"+("0"+d.getSeconds()).slice(-2)}
+  function mbs(b){return (b/1048576).toFixed(1)+"MB"}
+  async function saveFile(item){
+    var d=new Date(item.t),p2=function(n){return ("0"+n).slice(-2)};
+    var name="homecam-"+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+"-"+p2(d.getHours())+p2(d.getMinutes())+p2(d.getSeconds())+(/mp4/.test(item.mime)?".mp4":".webm");
+    try{
+      var file=new File([item.blob],name,{type:item.mime});
+      if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});return}
+    }catch(e){if(e&&e.name==="AbortError")return}
+    var a=document.createElement("a");a.href=URL.createObjectURL(item.blob);a.download=name;
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(function(){URL.revokeObjectURL(a.href)},10000);
+  }
+  function recRow(item,label,withDelete){
+    var r=document.createElement("div");r.className="rrow";
+    var l=document.createElement("span");l.textContent=label;r.appendChild(l);
+    var box=document.createElement("span");
+    var btn=function(txt,fn){var b=document.createElement("button");b.textContent=txt;b.onclick=fn;box.appendChild(b)};
+    btn("▶",function(){playBlob(item.blob)});
+    btn("💾",function(){saveFile(item)});
+    if(withDelete)btn("🗑",function(){
+      dbDo("events","readwrite",function(s){s.delete(item.id);return null}).then(function(){renderRecList();updateRecStatus()});
+    });
+    r.appendChild(box);return r;
+  }
+  async function renderRecList(){
+    var ev=[],lp=[];
+    try{
+      ev=await dbDo("events","readonly",function(s){return s.getAll()});
+      lp=await dbDo("loop","readonly",function(s){return s.getAll()});
+    }catch(e){}
+    var eb=$("evList"),lb=$("loopList");eb.textContent="";lb.textContent="";
+    if(!ev.length)eb.textContent="아직 저장된 클립이 없어요.";
+    ev.slice().reverse().forEach(function(it){
+      eb.appendChild(recRow(it,fmtT(it.t)+" · "+(it.kind==="cry"?"울음/큰 소리":"움직임")+" · "+Math.round(it.dur/1000)+"초 · "+mbs(it.blob.size),true));
+    });
+    if(!lp.length)lb.textContent="아직 상시 녹화가 없어요. 1분이 지나면 첫 조각이 저장돼요.";
+    lp.forEach(function(it){lb.appendChild(recRow(it,fmtT(it.t)+" · "+Math.round(it.dur/1000)+"초 · "+mbs(it.blob.size),false))});
+    $("playLoop").onclick=function(){playSeq(lp,0)};
+  }
+  $("recOpen").onclick=function(){$("recScreen").classList.add("on");renderRecList()};
+  $("recBack").onclick=function(){
+    var p=$("recPlayer");try{p.pause()}catch(e){}
+    p.removeAttribute("src");p.load();
+    if(playUrl){URL.revokeObjectURL(playUrl);playUrl=null}
+    $("recScreen").classList.remove("on");
+  };
+
   function stopCamera(){
     leaving=true;
+    stopRec();
     stopDetection();
     viewerCalls.forEach(function(c){try{c.close()}catch(e){}});viewerCalls=[];conns=[];
     if(peer){try{peer.destroy()}catch(e){}peer=null}
@@ -358,7 +551,7 @@
         });
       });
       if(old)old.getTracks().forEach(function(t){t.stop()});
-      prevGray=null;connectAnalyser();
+      prevGray=null;connectAnalyser();restartRec();
     }catch(e){}
   };
 
