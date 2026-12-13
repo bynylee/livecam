@@ -28,7 +28,8 @@
   video{background:#000}
   #camPreview{width:100%;max-width:340px;border-radius:16px;aspect-ratio:3/4;object-fit:cover}
   #viewScreen{padding:0;justify-content:flex-start;gap:0;height:100vh;height:100dvh;position:relative}
-  #remote{width:100%;flex:1;min-height:0;object-fit:contain;transition:filter .6s}
+  #stage{width:100%;flex:1;min-height:0;position:relative;overflow:hidden;background:#000}
+  #remote{position:absolute;left:50%;top:50%;width:100%;height:100%;transform:translate(-50%,-50%);object-fit:contain;transition:filter .6s}
   .bar{width:100%;padding:10px 12px max(12px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px;background:#0b0b0b}
   .row{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
   .row label{font-size:13px;color:var(--sub)}
@@ -49,7 +50,7 @@
   <button id="goView">👀 이 기기에서 보기</button>
   <p class="hint">카메라 기기는 충전기를 꽂고 화면을 켜 둔 채 사용하세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.2.1</p>
+  <p class="hint" id="appVer">v1.3.0</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -69,7 +70,7 @@
 
 <section class="screen" id="viewScreen">
   <div id="alertBar"></div>
-  <video id="remote" autoplay playsinline muted></video>
+  <div id="stage"><video id="remote" autoplay playsinline muted></video></div>
   <div class="bar">
     <div class="row"><span class="pill" id="viewStatus">연결 전</span><span class="pill" id="lastAlert">알림 없음</span></div>
     <div class="row">
@@ -83,6 +84,7 @@
       <label>밝기 <input type="range" id="bright" min="1" max="3" step="0.05" value="1"></label>
     </div>
     <div class="row">
+      <button class="small" id="rotBtn">🔄 회전 0°</button>
       <button class="small" id="muteBtn">🔇 소리 켜기</button>
       <button class="small" id="viewBack">나가기</button>
     </div>
@@ -468,6 +470,7 @@
     dummyStream();
     renderToggles();updateNight();
     show("viewScreen");
+    applyRot();
     keepAwake();
     setPill($("viewStatus"),"연결 중…");
     if(peer){try{peer.destroy()}catch(e){}peer=null}
@@ -544,6 +547,23 @@
     if(!v.muted)v.play().catch(function(){});
     $("muteBtn").textContent=v.muted?"🔇 소리 켜기":"🔊 소리 끄기";
   };
+  /* ---- 화면 회전(0/90/180/270). 90·270도는 가로·세로를 바꿔 화면에 맞춘다 ---- */
+  var rot=parseInt(store("hc_rot")||"0",10)||0;
+  if([0,90,180,270].indexOf(rot)<0)rot=0;
+  function applyRot(){
+    var st=$("stage"),v=$("remote"),w=st.clientWidth,h=st.clientHeight;
+    $("rotBtn").textContent="🔄 회전 "+rot+"°";
+    if(!w||!h)return;
+    var swap=rot%180!==0;
+    v.style.width=(swap?h:w)+"px";
+    v.style.height=(swap?w:h)+"px";
+    v.style.transform="translate(-50%,-50%) rotate("+rot+"deg)";
+  }
+  $("rotBtn").onclick=function(){rot=(rot+90)%360;store("hc_rot",String(rot));applyRot()};
+  window.addEventListener("resize",applyRot);
+  window.addEventListener("orientationchange",function(){setTimeout(applyRot,200)});
+  if(window.ResizeObserver)new ResizeObserver(applyRot).observe($("stage"));
+
   /* ---- 집 밖에서 보기 설정 화면 ---- */
   function iceMsg(t){$("iceMsg").textContent=t}
   $("goSet").onclick=function(){$("iceText").value=store("hc_ice")||"";iceMsg("");show("setScreen")};
