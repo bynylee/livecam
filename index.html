@@ -50,7 +50,7 @@
   <button id="goView">👀 이 기기에서 보기</button>
   <p class="hint">카메라 기기는 충전기를 꽂고 화면을 켜 둔 채 사용하세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.3.0</p>
+  <p class="hint" id="appVer">v1.3.1</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -381,7 +381,7 @@
     $("tg"+n).onclick=function(){
       var k=n.toLowerCase();set[k]=!set[k];saveSet();renderToggles();
       if(k==="night")updateNight();
-      if(k==="beep"&&set.beep)beep();
+      if(k==="beep"&&set.beep){unlockBeep();beep("motion")}
       sendCfg();
     };
   });
@@ -416,7 +416,52 @@
   $("bright").oninput=function(){manualGain=parseFloat(this.value);applyFilter()};
 
   /* 알림 표시 + 알림음 */
-  function beep(){
+  /* 경고음은 <audio>로 재생한다. WebAudio와 달리 iPhone 무음 스위치의 영향을 덜 받는다. */
+  var beepAudio={};
+  function makeWav(freq,count){
+    var sr=22050,beepN=Math.floor(sr*0.18),gapN=Math.floor(sr*0.12),n=(beepN+gapN)*count;
+    var buf=new ArrayBuffer(44+n*2),dv=new DataView(buf);
+    function ws(o,s){for(var i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i))}
+    ws(0,"RIFF");dv.setUint32(4,36+n*2,true);ws(8,"WAVE");ws(12,"fmt ");
+    dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);
+    dv.setUint32(24,sr,true);dv.setUint32(28,sr*2,true);dv.setUint16(32,2,true);dv.setUint16(34,16,true);
+    ws(36,"data");dv.setUint32(40,n*2,true);
+    for(var c=0;c<count;c++){
+      for(var i=0;i<beepN;i++){
+        var env=Math.min(1,i/110,(beepN-i)/110);
+        var w=2*Math.PI*freq*i/sr;
+        var v=(Math.sin(w)+0.4*Math.sin(3*w))/1.4*0.9*env;
+        dv.setInt16(44+(c*(beepN+gapN)+i)*2,Math.round(v*32767),true);
+      }
+    }
+    return URL.createObjectURL(new Blob([buf],{type:"audio/wav"}));
+  }
+  function getBeep(kind){
+    if(!beepAudio[kind]){
+      var a=new Audio(kind==="cry"?makeWav(700,3):makeWav(1000,2));   /* 움직임: 삑삑 / 울음·큰 소리: 삑삑삑(낮은 음) */
+      a.preload="auto";beepAudio[kind]=a;
+    }
+    return beepAudio[kind];
+  }
+  function unlockBeep(){   /* 탭한 순간에 한 번 열어 둬야 나중에 자동 재생된다 */
+    ["motion","cry"].forEach(function(k){
+      try{
+        var a=getBeep(k);a.muted=true;var p=a.play();
+        if(p&&p.then)p.then(function(){a.pause();a.currentTime=0;a.muted=false}).catch(function(){a.muted=false});
+      }catch(e){}
+    });
+  }
+  function beep(kind){
+    kind=kind==="cry"?"cry":"motion";
+    try{
+      var a=getBeep(kind);a.muted=false;a.volume=1;a.currentTime=0;
+      var p=a.play();
+      if(p&&p.catch)p.catch(webBeep);
+      return;
+    }catch(e){}
+    webBeep();
+  }
+  function webBeep(){
     if(!audioCtx)return;
     try{
       if(audioCtx.resume)audioCtx.resume();
@@ -434,7 +479,7 @@
     var bar=$("alertBar");bar.textContent=text;bar.classList.add("on");
     clearTimeout(alertHide);alertHide=setTimeout(function(){bar.classList.remove("on")},10000);
     setPill($("lastAlert"),"마지막 "+clock(t)+(kind==="motion"?" 움직임":" 소리"),"bad");
-    if(set.beep)beep();
+    if(set.beep)beep(kind);
     try{if(navigator.vibrate)navigator.vibrate([200,100,200])}catch(e){}
   }
 
@@ -468,6 +513,7 @@
   async function startViewer(code){
     leaving=false;
     dummyStream();
+    unlockBeep();
     renderToggles();updateNight();
     show("viewScreen");
     applyRot();
