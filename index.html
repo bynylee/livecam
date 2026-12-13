@@ -50,7 +50,7 @@
   <button id="goView">👀 이 기기에서 보기</button>
   <p class="hint">카메라 기기는 충전기를 꽂고 화면을 켜 둔 채 사용하세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.3.1</p>
+  <p class="hint" id="appVer">v1.3.2</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -84,6 +84,7 @@
       <label>밝기 <input type="range" id="bright" min="1" max="3" step="0.05" value="1"></label>
     </div>
     <div class="row">
+      <button class="small" id="testBtn">🔔 알림 테스트</button>
       <button class="small" id="rotBtn">🔄 회전 0°</button>
       <button class="small" id="muteBtn">🔇 소리 켜기</button>
       <button class="small" id="viewBack">나가기</button>
@@ -241,6 +242,7 @@
     peer.on("connection", function(conn){
       conns.push(conn);
       conn.on("data", function(d){
+        if(d&&d.type==="test"){broadcast({type:"alert",kind:"motion",t:Date.now(),test:true});return}
         if(d&&d.type==="cfg"){
           cfg.motion=!!d.motion;cfg.cry=!!d.cry;
           cfg.sens=Math.max(0,Math.min(2,parseInt(d.sens,10)||0));
@@ -364,7 +366,7 @@
   var audioCtx=null, dummy=null, dataConn=null, dataTimer=null;
   var set={night:false,motion:true,cry:true,beep:true,sens:1};
   try{var sv=JSON.parse(store("hc_set")||"null");if(sv)for(var k in set)if(k in sv)set[k]=sv[k]}catch(e){}
-  var manualGain=1, autoGain=1, nightTimer=null, alertHide=null;
+  var manualGain=1, autoGain=1, nightTimer=null, alertHide=null, waitingTest=false;
 
   function saveSet(){store("hc_set",JSON.stringify(set))}
   function renderToggles(){
@@ -381,7 +383,7 @@
     $("tg"+n).onclick=function(){
       var k=n.toLowerCase();set[k]=!set[k];saveSet();renderToggles();
       if(k==="night")updateNight();
-      if(k==="beep"&&set.beep){unlockBeep();beep("motion")}
+      if(k==="beep"&&set.beep)beep("motion");
       sendCfg();
     };
   });
@@ -447,7 +449,7 @@
     ["motion","cry"].forEach(function(k){
       try{
         var a=getBeep(k);a.muted=true;var p=a.play();
-        if(p&&p.then)p.then(function(){a.pause();a.currentTime=0;a.muted=false}).catch(function(){a.muted=false});
+        if(p&&p.then)p.then(function(){if(a.muted){a.pause();a.currentTime=0;a.muted=false}}).catch(function(){a.muted=false});
       }catch(e){}
     });
   }
@@ -539,7 +541,7 @@
     var conn=peer.connect(PREFIX+code,{reliable:true});
     dataConn=conn;
     conn.on("open",sendCfg);
-    conn.on("data",function(d){if(d&&d.type==="alert")showAlert(d.kind,d.t)});
+    conn.on("data",function(d){if(d&&d.type==="alert"){waitingTest=false;showAlert(d.kind,d.t)}});
     var lost=function(){
       if(dataConn!==conn||leaving)return;
       dataConn=null;
@@ -593,6 +595,21 @@
     if(!v.muted)v.play().catch(function(){});
     $("muteBtn").textContent=v.muted?"🔇 소리 켜기":"🔊 소리 끄기";
   };
+  /* ---- 알림 테스트: ① 이 기기에서 경고음 바로 재생 ② 카메라에 테스트 알림을 요청해 전달 경로까지 확인 ---- */
+  $("testBtn").onclick=function(){
+    beep("motion");
+    if(dataConn&&dataConn.open){
+      try{dataConn.send({type:"test"})}catch(e){}
+      waitingTest=true;
+      setPill($("lastAlert"),"카메라 응답 대기…");
+      setTimeout(function(){
+        if(waitingTest&&!leaving){waitingTest=false;setPill($("lastAlert"),"카메라 응답 없음 · 새로고침 필요","bad")}
+      },4000);
+    }else{
+      setPill($("lastAlert"),"알림 채널 끊김 · 재연결 중","bad");
+    }
+  };
+
   /* ---- 화면 회전(0/90/180/270). 90·270도는 가로·세로를 바꿔 화면에 맞춘다 ---- */
   var rot=parseInt(store("hc_rot")||"0",10)||0;
   if([0,90,180,270].indexOf(rot)<0)rot=0;
