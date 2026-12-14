@@ -61,7 +61,7 @@
   <button id="goView">👀 이 기기에서 보기</button>
   <p class="hint">카메라 기기는 충전기를 꽂고 화면을 켜 둔 채 사용하세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.4.4</p>
+  <p class="hint" id="appVer">v1.4.5</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -583,7 +583,7 @@
   ["Night","Motion","Cry","Beep"].forEach(function(n){
     $("tg"+n).onclick=function(){
       var k=n.toLowerCase();set[k]=!set[k];saveSet();renderToggles();
-      if(k==="night")updateNight();
+      if(k==="night"){nightAutoDone=true;updateNight()}
       if(k==="beep"&&set.beep)beep("motion");
       sendCfg();
     };
@@ -605,7 +605,7 @@
       nx.drawImage(v,0,0,32,18);var d=nx.getImageData(0,0,32,18).data,s=0,n=32*18;
       for(var i=0;i<n;i++)s+=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
       var mean=s/n;
-      var want=Math.max(1,Math.min(3.5,100/Math.max(mean,6)));
+      var want=Math.max(1,Math.min(6,100/Math.max(mean,6)));
       autoGain+=(want-autoGain)*0.25;
       applyFilter();
     }catch(e){}
@@ -698,7 +698,7 @@
     var code=$("joinCode").value.trim().toUpperCase();
     if(code.length<4)return;
     store("hc_view",code);
-    userMuted=false;
+    userMuted=false;nightAutoDone=false;darkTicks=0;
     startViewer(code);
   };
   /* 보기 쪽이 보내는 가짜 스트림. 오디오 트랙도 있어야 카메라의 소리가 되돌아온다. */
@@ -825,7 +825,7 @@
     setTimeout(function(){if(!got&&isCur()){timedOut=true;try{call.close()}catch(e){}}},25000);
   }
   /* ---- 수신 진단: 영상이 안 보일 때 원인(카메라 쪽 정지 / 재생 문제 / 너무 어두움)을 화면에 알려 준다 ---- */
-  var diagTimer=null, diagS={bytes:0,frames:0,stall:0}, camHidden=false;
+  var diagTimer=null, diagS={bytes:0,frames:0,stall:0}, camHidden=false, darkTicks=0, nightAutoDone=false;
   function setDiag(t,bad){var e=$("diag");e.textContent=t||"";e.style.color=bad?"var(--bad)":"var(--sub)"}
   async function diagTick(call){
     var v=$("remote"),pc=call.peerConnection;
@@ -841,6 +841,10 @@
         mean=s/n;
       }
     }catch(e){}
+    if(mean>=0&&mean<10)darkTicks++;else if(mean>=0)darkTicks=0;
+    if(darkTicks>=2&&!set.night&&!nightAutoDone){   /* 너무 어두우면 야간 보정을 자동으로 켠다(직접 끄면 다시 켜지 않음) */
+      nightAutoDone=true;set.night=true;renderToggles();updateNight();
+    }
     if(!vin){setDiag("영상 수신 정보를 가져오는 중…",false);return}
     var bytes=vin.bytesReceived||0,frames=vin.framesDecoded||0;
     var gotBytes=bytes>diagS.bytes,gotFrames=frames>diagS.frames;
@@ -850,7 +854,7 @@
     if(camHidden)setDiag("⚠️ 카메라 폰이 잠겼거나 앱이 가려졌어요. 카메라 폰 화면을 켜고 앱을 열어 두세요.",true);
     else if(diagS.stall>=3)setDiag("⚠️ 카메라에서 영상이 오지 않아요. 카메라 폰의 화면·앱·인터넷 상태를 확인하세요.",true);
     else if(gotBytes&&!gotFrames&&vin.framesDecoded===0)setDiag("영상은 수신 중인데 재생이 안 돼요. 화면을 탭해 보세요.",true);
-    else if(mean>=0&&mean<10)setDiag("영상은 정상으로 오고 있지만 카메라 쪽이 매우 어두워요. 🌙 야간 보정을 켜거나 방에 수면등을 켜 보세요."+(res?" ("+res+")":""),false);
+    else if(mean>=0&&mean<10)setDiag("영상은 정상으로 오고 있지만 카메라 쪽이 매우 어두워요."+(nightAutoDone&&set.night?" 야간 보정을 자동으로 켰어요. ":" 🌙 야간 보정을 켜 보세요. ")+"방에 수면등을 켜면 훨씬 잘 보여요."+(res?" ("+res+")":""),false);
     else setDiag((res?res+" · ":"")+"정상 수신 중",false);
   }
   function resumeViewer(){     /* 태블릿/폰 화면이 꺼졌다 켜진 뒤 영상이 멈춰 있으면 되살린다 */
