@@ -61,7 +61,7 @@
   <button id="goView">👀 이 기기에서 보기</button>
   <p class="hint">카메라 기기는 충전기를 꽂고 화면을 켜 둔 채 사용하세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.4.3</p>
+  <p class="hint" id="appVer">v1.4.4</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -89,6 +89,7 @@
   <div id="stage"><video id="remote" autoplay playsinline></video></div>
   <div class="bar">
     <div class="row"><span class="pill" id="viewStatus">연결 전</span><span class="pill" id="lastAlert">알림 없음</span></div>
+    <p class="hint" id="diag" style="max-width:none;text-align:center;font-size:12px;margin:0"></p>
     <div class="row">
       <button class="tog" id="tgNight">🌙 야간 보정</button>
       <button class="tog" id="tgMotion">🏃 움직임</button>
@@ -215,6 +216,7 @@
     try{ if("wakeLock" in navigator){ wakeLock = await navigator.wakeLock.request("screen"); } }catch(e){}
   }
   document.addEventListener("visibilitychange", function(){
+    try{broadcast({type:"cam",hidden:document.visibilityState==="hidden"})}catch(e){}
     if(document.visibilityState==="visible"){
       if($("camScreen").classList.contains("on")||$("viewScreen").classList.contains("on")) keepAwake();
       if(camCtx&&camCtx.resume)camCtx.resume();
@@ -271,6 +273,7 @@
     });
     peer.on("connection", function(conn){
       conns.push(conn);
+      conn.on("open",function(){try{conn.send({type:"cam",hidden:document.visibilityState==="hidden"})}catch(e){}});
       conn.on("data", function(d){
         if(d&&d.type==="test"){broadcast({type:"alert",kind:"motion",t:Date.now(),test:true});return}
         if(d&&d.type==="cfg"){
@@ -743,7 +746,11 @@
     var conn=peer.connect(PREFIX+code,{reliable:true});
     dataConn=conn;
     conn.on("open",sendCfg);
-    conn.on("data",function(d){if(d&&d.type==="alert"){waitingTest=false;showAlert(d.kind,d.t)}});
+    conn.on("data",function(d){
+      if(!d)return;
+      if(d.type==="alert"){waitingTest=false;showAlert(d.kind,d.t)}
+      else if(d.type==="cam"){camHidden=!!d.hidden}
+    });
     var lost=function(){
       if(dataConn!==conn||leaving)return;
       dataConn=null;
@@ -789,6 +796,8 @@
       }
       setPill($("viewStatus"),"● 실시간 연결됨","ok");
       if(!first)return;
+      clearInterval(diagTimer);diagS={bytes:0,frames:0,stall:0};
+      diagTimer=setInterval(function(){diagTick(call)},2000);
       setTimeout(async function(){
         if(!isCur()||!call.peerConnection)return;
         var t=await connType(call.peerConnection);
@@ -808,12 +817,41 @@
     });
     var lost=function(){
       if(!isCur())return;
-      curCall=null;clearInterval(frameTimer);
+      curCall=null;clearInterval(frameTimer);clearInterval(diagTimer);setDiag("");
       setPill($("viewStatus"),timedOut?"연결 시간 초과 · 다른 망이면 '집 밖에서 보기 설정'이 필요해요. 재시도 중…":"연결 끊김 · 다시 시도 중…","bad");
       scheduleRetry(code);
     };
     call.on("close",lost);call.on("error",lost);
     setTimeout(function(){if(!got&&isCur()){timedOut=true;try{call.close()}catch(e){}}},25000);
+  }
+  /* ---- 수신 진단: 영상이 안 보일 때 원인(카메라 쪽 정지 / 재생 문제 / 너무 어두움)을 화면에 알려 준다 ---- */
+  var diagTimer=null, diagS={bytes:0,frames:0,stall:0}, camHidden=false;
+  function setDiag(t,bad){var e=$("diag");e.textContent=t||"";e.style.color=bad?"var(--bad)":"var(--sub)"}
+  async function diagTick(call){
+    var v=$("remote"),pc=call.peerConnection;
+    if(!pc||curCall!==call||leaving)return;
+    var vin=null;
+    try{var st=await pc.getStats();st.forEach(function(r){if(r.type==="inbound-rtp"&&(r.kind==="video"||r.mediaType==="video"))vin=r})}catch(e){}
+    var mean=-1;
+    try{
+      if(v.videoWidth>0&&v.readyState>=2){
+        nx.drawImage(v,0,0,32,18);
+        var d=nx.getImageData(0,0,32,18).data,s=0,n=32*18;
+        for(var i=0;i<n;i++)s+=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
+        mean=s/n;
+      }
+    }catch(e){}
+    if(!vin){setDiag("영상 수신 정보를 가져오는 중…",false);return}
+    var bytes=vin.bytesReceived||0,frames=vin.framesDecoded||0;
+    var gotBytes=bytes>diagS.bytes,gotFrames=frames>diagS.frames;
+    diagS.bytes=bytes;diagS.frames=frames;
+    diagS.stall=gotBytes?0:diagS.stall+1;
+    var res=vin.frameWidth?vin.frameWidth+"×"+vin.frameHeight:"";
+    if(camHidden)setDiag("⚠️ 카메라 폰이 잠겼거나 앱이 가려졌어요. 카메라 폰 화면을 켜고 앱을 열어 두세요.",true);
+    else if(diagS.stall>=3)setDiag("⚠️ 카메라에서 영상이 오지 않아요. 카메라 폰의 화면·앱·인터넷 상태를 확인하세요.",true);
+    else if(gotBytes&&!gotFrames&&vin.framesDecoded===0)setDiag("영상은 수신 중인데 재생이 안 돼요. 화면을 탭해 보세요.",true);
+    else if(mean>=0&&mean<10)setDiag("영상은 정상으로 오고 있지만 카메라 쪽이 매우 어두워요. 🌙 야간 보정을 켜거나 방에 수면등을 켜 보세요."+(res?" ("+res+")":""),false);
+    else setDiag((res?res+" · ":"")+"정상 수신 중",false);
   }
   function resumeViewer(){     /* 태블릿/폰 화면이 꺼졌다 켜진 뒤 영상이 멈춰 있으면 되살린다 */
     var v=$("remote");
@@ -832,7 +870,7 @@
   }
   $("viewBack").onclick=function(){
     leaving=true;clearTimeout(retryTimer);clearTimeout(dataTimer);clearInterval(nightTimer);
-    clearInterval(frameTimer);
+    clearInterval(frameTimer);clearInterval(diagTimer);setDiag("");
     var cc=curCall;curCall=null;if(cc){try{cc.close()}catch(e){}}
     if(dataConn){try{dataConn.close()}catch(e){}dataConn=null}
     if(peer){try{peer.destroy()}catch(e){}peer=null}
