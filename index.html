@@ -61,7 +61,7 @@
   <button id="goView">👀 이 기기에서 보기</button>
   <p class="hint">카메라 기기는 충전기를 꽂고 화면을 켜 둔 채 사용하세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.4.2</p>
+  <p class="hint" id="appVer">v1.4.3</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -219,6 +219,7 @@
       if($("camScreen").classList.contains("on")||$("viewScreen").classList.contains("on")) keepAwake();
       if(camCtx&&camCtx.resume)camCtx.resume();
       if(audioCtx&&audioCtx.resume)audioCtx.resume();
+      if($("viewScreen").classList.contains("on"))resumeViewer();
     }
   });
 
@@ -750,35 +751,77 @@
     };
     conn.on("close",lost);conn.on("error",lost);
   }
+  var curCall=null, frameTimer=null;
+  function noop(){}
+  function playRemote(v){
+    var pp=v.play();
+    if(pp&&pp.catch)pp.catch(function(err){
+      if(err&&err.name==="AbortError")return;     /* 새 로드로 중단된 경우는 무시 */
+      v.muted=true;v.play().catch(noop);syncMute();   /* 소리 있는 자동 재생이 막히면 무음으로 시작, 화면 탭으로 켠다 */
+    });
+    syncMute();
+  }
   function dial(code){
     if(leaving||!peer||peer.destroyed)return;
+    var old=curCall;curCall=null;
+    if(old){try{old.close()}catch(e){}}               /* 이전 통화는 정리하고, 그 close가 재시도를 부르지 않게 한다 */
+    clearInterval(frameTimer);
     var call=peer.call(PREFIX+code,dummyStream());
     if(!call){scheduleRetry(code);return}
+    curCall=call;
     openData(code);
-    var got=false;
+    var got=false,timedOut=false;
+    var isCur=function(){return curCall===call&&!leaving};
+    var pc=call.peerConnection;
+    if(pc&&pc.addEventListener)pc.addEventListener("iceconnectionstatechange",function(){
+      if(!isCur())return;
+      var st=pc.iceConnectionState;
+      if(!got&&st==="checking")setPill($("viewStatus"),"연결 중… (통신 경로 찾는 중)");
+      if(st==="failed"){try{call.close()}catch(e){}}
+    });
     call.on("stream",function(rs){
-      got=true;
-      var v=$("remote");v.srcObject=rs;
-      v.muted=userMuted;v.volume=1;     /* 기본은 소리 켬 */
-      var pp=v.play();
-      if(pp&&pp.catch)pp.catch(function(){   /* 브라우저가 소리 있는 자동 재생을 막으면 무음으로 시작하고, 화면을 탭하면 소리를 켠다 */
-        v.muted=true;v.play().catch(function(){});syncMute();
-      });
-      syncMute();
+      if(!isCur())return;
+      var first=!got;got=true;
+      var v=$("remote");
+      if(v.srcObject!==rs){      /* 오디오·비디오 트랙마다 stream 이벤트가 오므로 같은 스트림은 한 번만 연결한다 */
+        v.srcObject=rs;v.muted=userMuted;v.volume=1;
+        playRemote(v);
+      }
       setPill($("viewStatus"),"● 실시간 연결됨","ok");
+      if(!first)return;
       setTimeout(async function(){
-        if(leaving||!call.peerConnection)return;
+        if(!isCur()||!call.peerConnection)return;
         var t=await connType(call.peerConnection);
-        if(t&&!leaving)setPill($("viewStatus"),"● 실시간 연결됨 · "+t+" 연결","ok");
+        if(t&&isCur()&&v.videoWidth>0)setPill($("viewStatus"),"● 실시간 연결됨 · "+t+" 연결","ok");
       },3000);
+      var n=0;                    /* 연결은 됐는데 영상이 안 뜨는 경우를 살핀다 */
+      clearInterval(frameTimer);
+      frameTimer=setInterval(function(){
+        n++;
+        if(!isCur()){clearInterval(frameTimer);return}
+        if(v.videoWidth>0&&v.readyState>=2){clearInterval(frameTimer);return}
+        if(n===3)v.play().catch(noop);
+        if(n===6){v.srcObject=null;v.srcObject=rs;playRemote(v)}
+        if(n===9)setPill($("viewStatus"),"영상 대기 중… 화면을 탭해 보세요","bad");
+        if(n>=15){clearInterval(frameTimer);try{call.close()}catch(e){}}
+      },1000);
     });
     var lost=function(){
-      if(leaving)return;
-      setPill($("viewStatus"),"연결 끊김 · 다시 시도 중…","bad");
+      if(!isCur())return;
+      curCall=null;clearInterval(frameTimer);
+      setPill($("viewStatus"),timedOut?"연결 시간 초과 · 다른 망이면 '집 밖에서 보기 설정'이 필요해요. 재시도 중…":"연결 끊김 · 다시 시도 중…","bad");
       scheduleRetry(code);
     };
     call.on("close",lost);call.on("error",lost);
-    setTimeout(function(){if(!got&&!leaving){try{call.close()}catch(e){}}},12000);
+    setTimeout(function(){if(!got&&isCur()){timedOut=true;try{call.close()}catch(e){}}},25000);
+  }
+  function resumeViewer(){     /* 태블릿/폰 화면이 꺼졌다 켜진 뒤 영상이 멈춰 있으면 되살린다 */
+    var v=$("remote");
+    if(v.srcObject&&v.paused)v.play().catch(noop);
+    var code=store("hc_view")||"";
+    var pc=curCall&&curCall.peerConnection;
+    var bad=!curCall||(pc&&(pc.iceConnectionState==="failed"||pc.iceConnectionState==="closed"));
+    if(code&&!leaving&&bad)scheduleRetry(code);
   }
   function scheduleRetry(code){
     clearTimeout(retryTimer);
@@ -789,6 +832,8 @@
   }
   $("viewBack").onclick=function(){
     leaving=true;clearTimeout(retryTimer);clearTimeout(dataTimer);clearInterval(nightTimer);
+    clearInterval(frameTimer);
+    var cc=curCall;curCall=null;if(cc){try{cc.close()}catch(e){}}
     if(dataConn){try{dataConn.close()}catch(e){}dataConn=null}
     if(peer){try{peer.destroy()}catch(e){}peer=null}
     $("remote").srcObject=null;$("remote").style.filter="none";
@@ -805,6 +850,7 @@
   $("stage").onclick=function(){    /* 무음으로 시작했을 때 화면을 탭하면 소리를 켠다(실수로 끄지 않도록 켜기만 처리) */
     var v=$("remote");
     if(v.muted){v.muted=false;v.volume=1;userMuted=false;v.play().catch(function(){});syncMute()}
+    else if(v.paused&&v.srcObject)v.play().catch(function(){});
   };
   /* ---- 알림 테스트: ① 이 기기에서 경고음 바로 재생 ② 카메라에 테스트 알림을 요청해 전달 경로까지 확인 ---- */
   $("testBtn").onclick=function(){
