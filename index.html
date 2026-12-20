@@ -51,6 +51,7 @@
   .nowrow button{padding:6px 10px}
   button.tog.rec{background:#3d1a17;color:var(--bad)}
   #recTop{position:sticky;top:calc(-1 * max(20px,env(safe-area-inset-top)));z-index:2;width:100%;max-width:420px;background:var(--bg);padding:6px 0 8px;margin-top:-6px}
+  .rtop{width:100%;max-width:420px;display:flex;justify-content:flex-start}
   #recNow{font-size:12px;color:var(--accent);margin:0;text-align:left}
   .cal{width:100%;max-width:420px}
   .calhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
@@ -83,7 +84,7 @@
   <button class="small" id="goRec">📂 저장된 영상 보기</button>
   <p class="hint">저장된 영상은 카메라로 쓰는 기기 안에 있어요. 카메라 기기에서 열어 보세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.7.0</p>
+  <p class="hint" id="appVer">v1.7.1</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -154,6 +155,7 @@
 </section>
 
 <div id="recScreen">
+  <div class="rtop"><button class="small" id="recExit">← 나가기</button></div>
   <h1>녹화 보기</h1>
   <div id="recTop" style="display:none"><video id="recPlayer" controls playsinline></video><div class="nowrow"><p id="recNow"></p><button class="small" id="recClose">✕ 플레이어 닫기</button></div></div>
   <h2>저장된 영상 (이벤트 클립 · 연속 녹화)</h2>
@@ -690,7 +692,8 @@
   $("recClose").onclick=closePlayer;
   var openRec=function(){$("recScreen").classList.add("on");renderRecList()};
   $("recOpen").onclick=openRec;$("goRec").onclick=openRec;
-  $("recBack").onclick=function(){closePlayer();$("recScreen").classList.remove("on")};
+  var closeRec=function(){closePlayer();$("recScreen").classList.remove("on")};
+  $("recBack").onclick=closeRec;$("recExit").onclick=closeRec;
 
   function stopCamera(){
     leaving=true;
