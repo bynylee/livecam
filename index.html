@@ -51,6 +51,7 @@
   .nowrow button{padding:6px 10px}
   button.tog.rec{background:#3d1a17;color:var(--bad)}
   #recTop{position:sticky;top:calc(-1 * max(20px,env(safe-area-inset-top)));z-index:2;width:100%;max-width:420px;background:var(--bg);padding:6px 0 8px;margin-top:-6px}
+  #updBar{position:fixed;top:0;left:0;right:0;z-index:20;background:var(--accent);color:#2a1d0a;padding:12px 14px;padding-top:max(12px,env(safe-area-inset-top));font-size:14px;font-weight:700;text-align:center;display:none}
   .rtop{width:100%;max-width:420px;display:flex;justify-content:flex-start}
   #recNow{font-size:12px;color:var(--accent);margin:0;text-align:left}
   .cal{width:100%;max-width:420px}
@@ -84,7 +85,7 @@
   <button class="small" id="goRec">📂 저장된 영상 보기</button>
   <p class="hint">저장된 영상은 카메라로 쓰는 기기 안에 있어요. 카메라 기기에서 열어 보세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.7.1</p>
+  <p class="hint" id="appVer">v1.8.0</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -175,6 +176,7 @@
   <button class="small" id="recBack">닫기</button>
 </div>
 
+<div id="updBar"></div>
 <div id="dim">화면을 탭하면 밝아집니다</div>
 
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -1173,6 +1175,30 @@
     iceMsg(ok?"✅ 중계 서버에 연결됐어요. 다른 기기에도 같은 내용을 넣어 주세요.":"⚠️ 저장했지만 중계 서버에 연결하지 못했어요. 값을 다시 확인해 주세요.");
   };
   renderToggles();
+  /* ---- 자동 업데이트: 새 버전이 올라오면 홈 화면에서는 자동으로 새로고침하고, 카메라/보기/녹화 화면에서는 안내 띠만 띄운다 ---- */
+  var curVer=($("appVer").textContent||"").trim(), updBusy=false;
+  function newerVer(a,b){var x=a.slice(1).split(".").map(Number),y=b.slice(1).split(".").map(Number);for(var i=0;i<3;i++){if((y[i]||0)!==(x[i]||0))return (y[i]||0)>(x[i]||0)}return false}
+  async function checkUpdate(){
+    if(updBusy||navigator.onLine===false)return;
+    updBusy=true;
+    try{
+      var r=await fetch(location.pathname+"?_="+Date.now(),{cache:"no-store"});
+      var m=/id="appVer">(v\d+\.\d+\.\d+)</.exec(await r.text());
+      if(m&&newerVer(curVer,m[1])){
+        var go=function(){location.replace(location.pathname+"?v="+m[1].slice(1))};
+        var idle=$("home").classList.contains("on")&&!$("recScreen").classList.contains("on");
+        if(idle&&location.search!=="?v="+m[1].slice(1))go();      /* 이미 그 주소로 다시 열었는데도 옛 화면이면 무한 반복하지 않는다 */
+        else if(!idle){
+          var b=$("updBar");b.textContent="🔄 새 버전 "+m[1]+" · 탭하면 업데이트 (카메라·녹화 중이면 먼저 종료하세요)";
+          b.style.display="block";b.onclick=go;
+        }
+      }
+    }catch(e){}
+    updBusy=false;
+  }
+  setTimeout(checkUpdate,1500);
+  setInterval(checkUpdate,10*60*1000);
+  document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")checkUpdate()});
 })();
 </script>
 </body>
