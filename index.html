@@ -46,9 +46,12 @@
   h2{font-size:16px;margin:8px 0 0}
   #recScreen{position:fixed;inset:0;z-index:8;background:var(--bg);overflow:auto;display:none;flex-direction:column;align-items:center;gap:12px;padding:max(20px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom));text-align:center}
   #recScreen.on{display:flex}
-  #recPlayer{width:100%;max-width:420px;border-radius:12px;background:#000;min-height:120px;display:block}
+  #recPlayer{width:100%;max-width:420px;max-height:22vh;border-radius:12px;background:#000;min-height:90px;display:block;object-fit:contain;margin:0 auto}
+  .nowrow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+  .nowrow button{padding:6px 10px}
+  button.tog.rec{background:#3d1a17;color:var(--bad)}
   #recTop{position:sticky;top:calc(-1 * max(20px,env(safe-area-inset-top)));z-index:2;width:100%;max-width:420px;background:var(--bg);padding:6px 0 8px;margin-top:-6px}
-  #recNow{font-size:12px;color:var(--accent);margin:6px 0 0;min-height:16px}
+  #recNow{font-size:12px;color:var(--accent);margin:0;text-align:left}
   .cal{width:100%;max-width:420px}
   .calhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
   .calhead button{width:auto;padding:6px 14px;font-size:16px;border-radius:10px;background:#262628}
@@ -77,8 +80,10 @@
   <button class="primary" id="goCam">📷 이 기기를 카메라로 사용</button>
   <button id="goView">👀 이 기기에서 보기</button>
   <p class="hint">카메라 기기는 충전기를 꽂고 화면을 켜 둔 채 사용하세요.</p>
+  <button class="small" id="goRec">📂 저장된 영상 보기</button>
+  <p class="hint">저장된 영상은 카메라로 쓰는 기기 안에 있어요. 카메라 기기에서 열어 보세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.6.0</p>
+  <p class="hint" id="appVer">v1.7.0</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -90,7 +95,7 @@
   <div class="row"><span class="pill" id="detPill">감지: 움직임 · 소리</span></div>
   <div class="row"><button class="small" id="zOut">－</button><span class="pill" id="zLbl">🔍 ×1.0</span><button class="small" id="zIn">＋</button></div>
   <div class="row">
-    <button class="tog on" id="recLoopBtn">⏺ 상시 녹화(최근 10분)</button>
+    <button class="tog" id="recManBtn">⏺ 연속 녹화 시작</button>
     <button class="tog on" id="recEvtBtn">🎬 이벤트 클립(20초)</button>
   </div>
   <div class="row"><span class="pill" id="recPill">녹화 준비</span><button class="small" id="recOpen">📂 녹화 보기</button></div>
@@ -150,18 +155,20 @@
 
 <div id="recScreen">
   <h1>녹화 보기</h1>
-  <div id="recTop"><video id="recPlayer" controls playsinline></video><p id="recNow"></p></div>
-  <h2>이벤트 클립 (감지 직후 20초)</h2>
+  <div id="recTop" style="display:none"><video id="recPlayer" controls playsinline></video><div class="nowrow"><p id="recNow"></p><button class="small" id="recClose">✕ 플레이어 닫기</button></div></div>
+  <h2>저장된 영상 (이벤트 클립 · 연속 녹화)</h2>
   <div class="cal">
     <div class="calhead"><button id="calPrev">◀</button><b id="calTitle"></b><button id="calNext">▶</button></div>
     <div class="calgrid" id="calGrid"></div>
   </div>
   <h2 id="dayTitle"></h2>
   <div class="list" id="evList"></div>
-  <div class="rbtns"><button class="small warn" id="delDay">🗑 이 날 클립 모두 삭제</button><button class="small warn" id="delEv">🗑 이벤트 클립 전체 삭제</button></div>
-  <h2>상시 녹화 (최근 10분, 1분 조각)</h2>
-  <div class="rbtns"><button class="small" id="playLoop">▶ 처음부터 이어서 재생</button><button class="small warn" id="delLoop">🗑 상시 녹화 전체 삭제</button></div>
-  <div class="list" id="loopList"></div>
+  <div class="rbtns"><button class="small warn" id="delDay">🗑 이 날 영상 모두 삭제</button><button class="small warn" id="delEv">🗑 저장된 영상 전체 삭제</button></div>
+  <div class="list" id="loopSec" style="display:none">
+    <h2>이전 상시 녹화 (남은 조각)</h2>
+    <div class="rbtns"><button class="small" id="playLoop">▶ 처음부터 이어서 재생</button><button class="small warn" id="delLoop">🗑 전체 삭제</button></div>
+    <div class="list" id="loopList"></div>
+  </div>
   <p class="hint">영상은 이 기기 안에만 저장됩니다. 💾를 누르면 파일로 내보낼 수 있어요.</p>
   <button class="small" id="recBack">닫기</button>
 </div>
@@ -403,14 +410,18 @@
   }
   function stopDetection(){clearInterval(motionTimer);clearInterval(cryTimer);motionTimer=cryTimer=null;analyser=null}
 
-  /* ---- 녹화(이 카메라 기기 안에 저장): 상시 녹화는 1분 조각 10개를 돌려 쓰고, 이벤트 클립은 감지 직후 20초 ---- */
-  var LOOP_SEG_MS=60000, LOOP_KEEP=10, EVT_MS=20000, EVT_KEEP=100;
-  var REC={mime:null,loopOn:store("hc_rec_loop")!=="0",evtOn:store("hc_rec_evt")!=="0",loopRec:null,loopTimer:null,evRec:null,statTimer:null};
+  /* ---- 녹화(이 카메라 기기 안에 저장): 이벤트 클립은 감지 직후 20초, 연속 녹화는 버튼으로 시작/종료(3분 조각으로 나눠 저장) ---- */
+  var EVT_MS=20000, EVT_KEEP=100, MAN_SEG_MS=180000;
+  var REC={mime:null,evtOn:store("hc_rec_evt")!=="0",evRec:null,statTimer:null};
+  var MAN={on:false,sid:0,rec:null,tick:null};
   var dbp=null;
   function idb(){
     if(!dbp)dbp=new Promise(function(res,rej){
-      var r=indexedDB.open("homecam",1);
-      r.onupgradeneeded=function(){var d=r.result;d.createObjectStore("loop",{keyPath:"id",autoIncrement:true});d.createObjectStore("events",{keyPath:"id",autoIncrement:true})};
+      var r=indexedDB.open("homecam",2);
+      r.onupgradeneeded=function(){
+        var d=r.result;
+        ["loop","events","manual"].forEach(function(n){if(!d.objectStoreNames.contains(n))d.createObjectStore(n,{keyPath:"id",autoIncrement:true})});
+      };
       r.onsuccess=function(){res(r.result)};r.onerror=function(){rej(r.error)};
     });
     return dbp;
@@ -447,28 +458,13 @@
       if(chunks.length)onBlob(new Blob(chunks,{type:rec.mimeType||REC.mime||"video/mp4"}),t0,Date.now()-t0);
     };
     try{rec.start()}catch(e){return null}
-    setTimeout(function(){try{if(rec.state!=="inactive")rec.stop()}catch(e){}},ms);
+    setTimeout(function(){try{if(rec.state!=="inactive"){try{rec.requestData()}catch(e){}rec.stop()}}catch(e){}},ms);
     return rec;
   }
   function recFail(msg){setPill($("recPill"),msg,"bad")}
-  function saveLoop(b,t0,dur){
-    if(dur<3000)return;
-    dbDo("loop","readwrite",function(s){return s.add({t:t0,dur:dur,mime:b.type,blob:b})})
-      .then(function(){return trim("loop",LOOP_KEEP)}).then(updateRecStatus)
-      .catch(function(){recFail("저장 실패 · 용량 확인")});
-  }
-  function loopStep(){   /* 새 조각을 0.2초 먼저 시작해 겹치게 하여 끊김을 줄인다 */
-    clearTimeout(REC.loopTimer);
-    if(!stream||!REC.loopOn||leaving)return;
-    REC.loopRec=recordFor(LOOP_SEG_MS,saveLoop);
-    REC.loopTimer=setTimeout(loopStep,LOOP_SEG_MS-200);
-  }
-  function stopLoop(){
-    clearTimeout(REC.loopTimer);REC.loopTimer=null;
-    if(REC.loopRec){try{if(REC.loopRec.state!=="inactive")REC.loopRec.stop()}catch(e){}REC.loopRec=null}
-  }
+  /* 이벤트 클립: 연속 녹화 중에는 같은 영상이 이미 녹화되므로 만들지 않는다(녹화기가 동시에 둘 돌면 끝부분이 멈추는 문제 방지) */
   function startEventClip(kind){
-    if(!REC.evtOn||!stream||REC.evRec||REC.mime===null)return;
+    if(!REC.evtOn||!stream||REC.evRec||REC.mime===null||MAN.on)return;
     var rec=recordFor(EVT_MS,function(b,t0,dur){
       dbDo("events","readwrite",function(s){return s.add({t:t0,dur:dur,kind:kind,mime:b.type,blob:b})})
         .then(function(){return trim("events",EVT_KEEP)}).then(updateRecStatus)
@@ -478,85 +474,130 @@
     REC.evRec=rec;
     rec.addEventListener("stop",function(){REC.evRec=null});
   }
+  /* 연속 녹화: 3분 조각을 이어 붙여 저장(같은 sid로 묶음). 종료 버튼을 누를 때까지 계속 */
+  function manStep(){
+    if(!MAN.on||!stream||leaving)return;
+    var sid=MAN.sid;
+    var rec=recordFor(MAN_SEG_MS,function(b,t0,dur){
+      if(dur<1500)return;
+      dbDo("manual","readwrite",function(s){return s.add({sid:sid,t:t0,dur:dur,mime:b.type,blob:b})})
+        .then(updateRecStatus)
+        .catch(function(){recFail("저장 실패 · 용량 확인");if(MAN.on&&MAN.sid===sid)manStop()});
+    });
+    MAN.rec=rec;
+    if(!rec){MAN.on=false;renderManBtn();recFail("녹화를 시작하지 못했어요");return}
+    rec.addEventListener("stop",function(){if(MAN.on&&MAN.rec===rec)manStep()});   /* 조각이 끝나면 곧바로 다음 조각 */
+  }
+  function manStart(){
+    if(MAN.on)return;
+    if(REC.mime===null||!stream){recFail("이 기기는 녹화를 지원하지 않아요");return}
+    if(REC.evRec){try{REC.evRec.stop()}catch(e){}}
+    MAN.on=true;MAN.sid=Date.now();
+    clearInterval(MAN.tick);MAN.tick=setInterval(renderManBtn,1000);
+    manStep();renderManBtn();updateRecStatus();
+  }
+  function manStop(){
+    if(!MAN.on)return;
+    MAN.on=false;clearInterval(MAN.tick);MAN.tick=null;
+    var r=MAN.rec;MAN.rec=null;
+    if(r){try{if(r.state!=="inactive"){try{r.requestData()}catch(e){}r.stop()}}catch(e){}}
+    renderManBtn();updateRecStatus();
+  }
+  function renderManBtn(){
+    var b=$("recManBtn");
+    if(MAN.on){
+      var sec=Math.floor((Date.now()-MAN.sid)/1000),p2=function(n){return ("0"+n).slice(-2)};
+      b.textContent="⏹ 녹화 종료 · "+p2(Math.floor(sec/3600))+":"+p2(Math.floor(sec/60)%60)+":"+p2(sec%60);
+    }else b.textContent="⏺ 연속 녹화 시작";
+    b.classList.toggle("rec",MAN.on);
+  }
   function updateRecStatus(){
     if(REC.mime===null)return;
-    Promise.all([dbDo("loop","readonly",function(s){return s.count()}),dbDo("events","readonly",function(s){return s.count()})])
-      .then(function(c){
-        setPill($("recPill"),"상시 "+(REC.loopOn?"⏺ "+c[0]+"/"+LOOP_KEEP:"꺼짐")+" · 클립 "+(REC.evtOn?c[1]+"개":"꺼짐"),REC.loopOn?"ok":"");
-      }).catch(function(){});
+    dbDo("events","readonly",function(s){return s.count()}).then(function(n){
+      setPill($("recPill"),MAN.on?"⏺ 연속 녹화 중":"클립 "+(REC.evtOn?n+"개":"꺼짐"),MAN.on?"bad":"ok");
+    }).catch(function(){});
   }
-  function renderRecToggles(){
-    $("recLoopBtn").classList.toggle("on",REC.loopOn);
-    $("recEvtBtn").classList.toggle("on",REC.evtOn);
-  }
+  function renderRecToggles(){$("recEvtBtn").classList.toggle("on",REC.evtOn)}
   function startRec(){
     REC.mime=pickMime();
-    renderRecToggles();
+    renderRecToggles();renderManBtn();
     if(REC.mime===null){setPill($("recPill"),"이 기기/브라우저는 녹화 미지원");return}
-    loopStep();
     clearInterval(REC.statTimer);REC.statTimer=setInterval(updateRecStatus,20000);
     updateRecStatus();
   }
   function stopRec(){
-    stopLoop();
+    manStop();
     if(REC.evRec){try{REC.evRec.stop()}catch(e){}}
     clearInterval(REC.statTimer);
   }
-  function restartRec(){stopLoop();setTimeout(loopStep,300)}
-  $("recLoopBtn").onclick=function(){
-    REC.loopOn=!REC.loopOn;store("hc_rec_loop",REC.loopOn?"1":"0");renderRecToggles();
-    if(REC.loopOn&&stream)loopStep();else stopLoop();
-    updateRecStatus();
-  };
+  function restartRec(){      /* 카메라/줌 전환으로 영상 트랙이 바뀌면 연속 녹화 조각을 새 트랙으로 이어 간다 */
+    if(!MAN.on)return;
+    if(MAN.rec&&MAN.rec.state!=="inactive"){try{MAN.rec.stop()}catch(e){}}
+    else manStep();
+  }
+  $("recManBtn").onclick=function(){if(MAN.on)manStop();else manStart()};
   $("recEvtBtn").onclick=function(){
     REC.evtOn=!REC.evtOn;store("hc_rec_evt",REC.evtOn?"1":"0");renderRecToggles();updateRecStatus();
   };
 
-  /* 녹화 보기 */
+  /* 녹화 보기 (카메라 모드에 들어가지 않아도 홈 화면에서 열 수 있다) */
   var playUrl=null;
   function playBlob(b,onend,label){
     var p=$("recPlayer");
     if(playUrl)URL.revokeObjectURL(playUrl);
     playUrl=URL.createObjectURL(b);p.onended=onend||null;p.src=playUrl;
     $("recNow").textContent=label?"▶ "+label:"";
-    $("recScreen").scrollTo({top:0,behavior:"smooth"});      /* 목록 아래에서 눌러도 플레이어가 보이게 */
+    $("recTop").style.display="block";       /* 플레이어는 위에 작게 고정, 목록은 그대로 스크롤 */
     p.play().catch(function(){});
   }
-  function playSeq(list,i){if(i<list.length)playBlob(list[i].blob,function(){playSeq(list,i+1)},fmtT(list[i].t)+" ("+(i+1)+"/"+list.length+")")}
+  function playSeq(list,i){if(i<list.length)playBlob(list[i].blob,function(){playSeq(list,i+1)},fmtT(list[i].t)+(list.length>1?" ("+(i+1)+"/"+list.length+")":""))}
+  function closePlayer(){
+    var p=$("recPlayer");try{p.pause()}catch(e){}
+    p.onended=null;p.removeAttribute("src");p.load();
+    if(playUrl){URL.revokeObjectURL(playUrl);playUrl=null}
+    $("recNow").textContent="";$("recTop").style.display="none";
+  }
   function fmtT(t){var d=new Date(t);return ("0"+(d.getMonth()+1)).slice(-2)+"/"+("0"+d.getDate()).slice(-2)+" "+clock(t)+":"+("0"+d.getSeconds()).slice(-2)}
   function mbs(b){return (b/1048576).toFixed(1)+"MB"}
-  async function saveFile(item){
-    var d=new Date(item.t),p2=function(n){return ("0"+n).slice(-2)};
-    var name="homecam-"+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+"-"+p2(d.getHours())+p2(d.getMinutes())+p2(d.getSeconds())+(/mp4/.test(item.mime)?".mp4":".webm");
-    try{
-      var file=new File([item.blob],name,{type:item.mime});
-      if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});return}
-    }catch(e){if(e&&e.name==="AbortError")return}
-    var a=document.createElement("a");a.href=URL.createObjectURL(item.blob);a.download=name;
-    document.body.appendChild(a);a.click();a.remove();
-    setTimeout(function(){URL.revokeObjectURL(a.href)},10000);
+  function fmtDur(ms){var s=Math.round(ms/1000),h=Math.floor(s/3600),m=Math.floor(s/60)%60;return h?h+"시간 "+m+"분":m?m+"분 "+(s%60)+"초":s+"초"}
+  function fileName(item,n,total){
+    var d=new Date(item.t),p2=function(x){return ("0"+x).slice(-2)};
+    return "homecam-"+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+"-"+p2(d.getHours())+p2(d.getMinutes())+p2(d.getSeconds())+(total>1?"-"+(n+1):"")+(/mp4/.test(item.mime)?".mp4":".webm");
   }
-  function recRow(item,label,store_){
+  async function saveFiles(items){     /* 한 개 또는 연속 녹화의 여러 조각을 파일로 내보낸다 */
+    var files=items.map(function(it,i){return new File([it.blob],fileName(it,i,items.length),{type:it.mime})});
+    try{
+      if(navigator.canShare&&navigator.canShare({files:files})){await navigator.share({files:files});return}
+    }catch(e){if(e&&e.name==="AbortError")return}
+    files.forEach(function(f,i){
+      setTimeout(function(){
+        var a=document.createElement("a");a.href=URL.createObjectURL(f);a.download=f.name;
+        document.body.appendChild(a);a.click();a.remove();
+        setTimeout(function(){URL.revokeObjectURL(a.href)},10000);
+      },i*600);
+    });
+  }
+  function recRow(label,onPlay,onSave,onDel){
     var r=document.createElement("div");r.className="rrow";
     var l=document.createElement("span");l.textContent=label;r.appendChild(l);
     var box=document.createElement("span");
     var btn=function(txt,fn){var b=document.createElement("button");b.textContent=txt;b.onclick=fn;box.appendChild(b)};
-    btn("▶",function(){playBlob(item.blob,null,fmtT(item.t))});
-    btn("💾",function(){saveFile(item)});
-    btn("🗑",function(){
-      if(!confirm("이 영상을 삭제할까요? 되돌릴 수 없어요."))return;
-      delIds(store_,[item.id]);
-    });
+    btn("▶",onPlay);btn("💾",onSave);btn("🗑",onDel);
     r.appendChild(box);return r;
   }
-  function delIds(name,ids){
-    return dbDo(name,"readwrite",function(s){ids.forEach(function(k){s.delete(k)});return null})
-      .then(function(){renderRecList();updateRecStatus()}).catch(function(){alert("삭제하지 못했어요. 다시 시도해 주세요.")});
+  /* spec: {events:[id], manual:[id], loop:[id]} */
+  function delMany(spec){
+    var jobs=[];
+    ["events","manual","loop"].forEach(function(n){
+      var ids=spec[n==="events"?"events":n];
+      if(ids&&ids.length)jobs.push(dbDo(n,"readwrite",function(s){ids.forEach(function(k){s.delete(k)});return null}));
+    });
+    return Promise.all(jobs).then(function(){renderRecList();updateRecStatus()}).catch(function(){alert("삭제하지 못했어요. 다시 시도해 주세요.")});
   }
-  var calY=0,calM=0,calSel="",evAll=[],loopAll=[];
+  var calY=0,calM=0,calSel="",items=[],loopAll=[];
   function dkey(t){var d=new Date(t);return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
   function renderCal(){
-    var cnt={};evAll.forEach(function(it){var k=dkey(it.t);cnt[k]=(cnt[k]||0)+1});
+    var cnt={};items.forEach(function(it){var k=dkey(it.t);cnt[k]=(cnt[k]||0)+1});
     $("calTitle").textContent=calY+"년 "+(calM+1)+"월";
     var g=$("calGrid");g.textContent="";
     ["일","월","화","수","목","금","토"].forEach(function(n){var e=document.createElement("div");e.className="dow";e.textContent=n;g.appendChild(e)});
@@ -571,57 +612,85 @@
       g.appendChild(b);
     })(d);
   }
+  function specOf(list){
+    var sp={events:[],manual:[],loop:[]};
+    list.forEach(function(it){if(it.type==="ev")sp.events.push(it.seg.id);else it.segs.forEach(function(g){sp.manual.push(g.id)})});
+    return sp;
+  }
   function renderDay(){
     var eb=$("evList");eb.textContent="";
-    var list=evAll.filter(function(it){return dkey(it.t)===calSel}).sort(function(a,b){return b.t-a.t});
+    var list=items.filter(function(it){return dkey(it.t)===calSel}).sort(function(a,b){return b.t-a.t});
     var p=calSel.split("-");
-    $("dayTitle").textContent=p.length===3?(+p[1])+"월 "+(+p[2])+"일 클립 "+list.length+"개":"";
-    if(!list.length)eb.textContent=evAll.length?"이 날은 저장된 클립이 없어요. 점이 표시된 날을 눌러 보세요.":"아직 저장된 클립이 없어요.";
+    $("dayTitle").textContent=p.length===3?(+p[1])+"월 "+(+p[2])+"일 영상 "+list.length+"개":"";
+    if(!list.length)eb.textContent=items.length?"이 날은 저장된 영상이 없어요. 표시된 날을 눌러 보세요.":"아직 저장된 영상이 없어요.";
     list.forEach(function(it){
-      eb.appendChild(recRow(it,clock(it.t)+":"+("0"+new Date(it.t).getSeconds()).slice(-2)+" · "+(it.kind==="cry"?"울음/큰 소리":"움직임")+" · "+Math.round(it.dur/1000)+"초 · "+mbs(it.blob.size),"events"));
+      var secs=("0"+new Date(it.t).getSeconds()).slice(-2);
+      if(it.type==="ev"){
+        var sg=it.seg;
+        eb.appendChild(recRow(clock(it.t)+":"+secs+" · "+(sg.kind==="cry"?"울음/큰 소리":"움직임")+" · "+Math.round(sg.dur/1000)+"초 · "+mbs(sg.blob.size),
+          function(){playBlob(sg.blob,null,fmtT(sg.t))},
+          function(){saveFiles([sg])},
+          function(){if(confirm("이 영상을 삭제할까요? 되돌릴 수 없어요."))delMany(specOf([it]))}));
+      }else{
+        eb.appendChild(recRow("⏺ "+clock(it.t)+":"+secs+" · 연속 녹화 "+fmtDur(it.dur)+" · "+mbs(it.size),
+          function(){playSeq(it.segs,0)},
+          function(){saveFiles(it.segs)},
+          function(){if(confirm("이 연속 녹화("+fmtDur(it.dur)+")를 삭제할까요? 되돌릴 수 없어요."))delMany(specOf([it]))}));
+      }
     });
     $("delDay").style.display=list.length?"":"none";
     $("delDay").onclick=function(){
-      if(!confirm((+p[1])+"월 "+(+p[2])+"일 클립 "+list.length+"개를 모두 삭제할까요? 되돌릴 수 없어요."))return;
-      delIds("events",list.map(function(i){return i.id}));
+      if(!confirm((+p[1])+"월 "+(+p[2])+"일 영상 "+list.length+"개를 모두 삭제할까요? 되돌릴 수 없어요."))return;
+      delMany(specOf(list));
     };
   }
   async function renderRecList(){
+    var ev=[],man=[];
     try{
-      evAll=await dbDo("events","readonly",function(s){return s.getAll()});
+      ev=await dbDo("events","readonly",function(s){return s.getAll()});
+      man=await dbDo("manual","readonly",function(s){return s.getAll()});
       loopAll=await dbDo("loop","readonly",function(s){return s.getAll()});
-    }catch(e){evAll=[];loopAll=[]}
-    /* 선택한 날이 없거나 비었으면 가장 최근 클립 날짜로 */
-    if(!calSel||!evAll.some(function(it){return dkey(it.t)===calSel})){
-      var last=evAll.reduce(function(m,it){return it.t>m?it.t:m},0);
+    }catch(e){loopAll=[]}
+    items=ev.map(function(sg){return {type:"ev",t:sg.t,seg:sg}});
+    var by={};
+    man.forEach(function(g){(by[g.sid]=by[g.sid]||[]).push(g)});
+    Object.keys(by).forEach(function(k){
+      var segs=by[k].sort(function(a,b){return a.t-b.t});
+      items.push({type:"man",t:segs[0].t,segs:segs,dur:segs.reduce(function(n,g){return n+g.dur},0),size:segs.reduce(function(n,g){return n+g.blob.size},0)});
+    });
+    /* 선택한 날이 없거나 비었으면 가장 최근 영상의 날짜로 */
+    if(!calSel||!items.some(function(it){return dkey(it.t)===calSel})){
+      var last=items.reduce(function(m,it){return it.t>m?it.t:m},0);
       var d=new Date(last||Date.now());calSel=last?dkey(last):"";
       if(!calY||last){calY=d.getFullYear();calM=d.getMonth()}
     }
     renderCal();renderDay();
+    $("delEv").style.display=items.length?"":"none";
+    /* 예전 버전의 상시 녹화 조각이 남아 있으면 따로 보여 준다 */
+    $("loopSec").style.display=loopAll.length?"flex":"none";
     var lb=$("loopList");lb.textContent="";
-    if(!loopAll.length)lb.textContent="아직 상시 녹화가 없어요. 1분이 지나면 첫 조각이 저장돼요.";
-    loopAll.forEach(function(it){lb.appendChild(recRow(it,fmtT(it.t)+" · "+Math.round(it.dur/1000)+"초 · "+mbs(it.blob.size),"loop"))});
+    loopAll.forEach(function(it){
+      lb.appendChild(recRow(fmtT(it.t)+" · "+Math.round(it.dur/1000)+"초 · "+mbs(it.blob.size),
+        function(){playBlob(it.blob,null,fmtT(it.t))},
+        function(){saveFiles([it])},
+        function(){if(confirm("이 영상을 삭제할까요? 되돌릴 수 없어요."))delMany({loop:[it.id]})}));
+    });
     $("playLoop").onclick=function(){playSeq(loopAll,0)};
-    $("delEv").style.display=evAll.length?"":"none";$("delLoop").style.display=loopAll.length?"":"none";
-    $("playLoop").style.display=loopAll.length?"":"none";
   }
   $("calPrev").onclick=function(){calM--;if(calM<0){calM=11;calY--}renderCal()};
   $("calNext").onclick=function(){calM++;if(calM>11){calM=0;calY++}renderCal()};
   $("delEv").onclick=function(){
-    if(!confirm("이벤트 클립 "+evAll.length+"개를 전부 삭제할까요? 되돌릴 수 없어요."))return;
-    delIds("events",evAll.map(function(i){return i.id}));
+    if(!confirm("저장된 영상 "+items.length+"개를 전부 삭제할까요? 되돌릴 수 없어요."))return;
+    delMany(specOf(items));
   };
   $("delLoop").onclick=function(){
-    if(!confirm("상시 녹화 조각 "+loopAll.length+"개를 전부 삭제할까요? 녹화가 켜져 있으면 곧 새로 쌓여요."))return;
-    delIds("loop",loopAll.map(function(i){return i.id}));
+    if(!confirm("남은 상시 녹화 조각 "+loopAll.length+"개를 전부 삭제할까요?"))return;
+    delMany({loop:loopAll.map(function(i){return i.id})});
   };
-  $("recOpen").onclick=function(){$("recScreen").classList.add("on");renderRecList()};
-  $("recBack").onclick=function(){
-    var p=$("recPlayer");try{p.pause()}catch(e){}
-    p.removeAttribute("src");p.load();
-    if(playUrl){URL.revokeObjectURL(playUrl);playUrl=null}
-    $("recScreen").classList.remove("on");
-  };
+  $("recClose").onclick=closePlayer;
+  var openRec=function(){$("recScreen").classList.add("on");renderRecList()};
+  $("recOpen").onclick=openRec;$("goRec").onclick=openRec;
+  $("recBack").onclick=function(){closePlayer();$("recScreen").classList.remove("on")};
 
   function stopCamera(){
     leaving=true;
