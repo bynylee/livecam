@@ -85,7 +85,7 @@
   <button class="small" id="goRec">📂 저장된 영상 보기</button>
   <p class="hint">저장된 영상은 카메라로 쓰는 기기 안에 있어요. 카메라 기기에서 열어 보세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.8.4</p>
+  <p class="hint" id="appVer">v1.9.0</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -416,16 +416,17 @@
   function stopDetection(){clearInterval(motionTimer);clearInterval(cryTimer);motionTimer=cryTimer=null;analyser=null}
 
   /* ---- 녹화(이 카메라 기기 안에 저장): 이벤트 클립은 감지 직후 20초, 연속 녹화는 버튼으로 시작/종료(3분 조각으로 나눠 저장) ---- */
-  var EVT_MS=20000, EVT_KEEP=100, MAN_SEG_MS=180000;
+  var EVT_MS=20000, EVT_KEEP=100;
   var REC={mime:null,evtOn:store("hc_rec_evt")!=="0",evRec:null,statTimer:null,err:"",hold:0};
-  var MAN={on:false,sid:0,rec:null,tick:null,saved:0,bytes:0};
+  var MAN={on:false,sid:0,rec:null,tick:null,bytes:0,t0:0,chain:Promise.resolve(),fin:{},fast:0};
   var dbp=null;
   function idb(){
     if(!dbp)dbp=new Promise(function(res,rej){
-      var r=indexedDB.open("homecam",2);
+      var r=indexedDB.open("homecam",3);
       r.onupgradeneeded=function(){
         var d=r.result;
         ["loop","events","manual"].forEach(function(n){if(!d.objectStoreNames.contains(n))d.createObjectStore(n,{keyPath:"id",autoIncrement:true})});
+        if(!d.objectStoreNames.contains("mchunks"))d.createObjectStore("mchunks",{keyPath:["sid","n"]});   /* 연속 녹화 진행 중 조각(종료하면 하나의 파일로 합쳐 저장) */
       };
       r.onsuccess=function(){var d=r.result;d.onversionchange=function(){d.close();dbp=null};res(d)};
       r.onerror=function(){rej(r.error)};
@@ -452,18 +453,21 @@
     for(var i=0;i<c.length;i++){try{if(MediaRecorder.isTypeSupported(c[i]))return c[i]}catch(e){}}
     return "";
   }
-  function recordFor(ms,onBlob){
+  function newRecorder(){
     if(!stream||REC.mime===null)return null;
-    var rec,chunks=[],t0=Date.now(),size=0;
-    var mk=function(o){return new MediaRecorder(stream,o)};
+    var mk=function(o){return o?new MediaRecorder(stream,o):new MediaRecorder(stream)};
     var o={videoBitsPerSecond:1000000,audioBitsPerSecond:64000};
     if(REC.mime)o.mimeType=REC.mime;
-    try{rec=mk(o)}catch(e1){
+    try{return mk(o)}catch(e1){
       /* 일부 기기는 옵션(비트레이트/형식)을 까다롭게 본다 → 옵션을 줄여 다시 시도 */
-      try{rec=REC.mime?mk({mimeType:REC.mime}):mk()}catch(e2){
-        try{rec=mk()}catch(e3){REC.err=(e3&&e3.name||"오류")+": "+(e3&&e3.message||"").slice(0,60);return null}
+      try{return mk(REC.mime?{mimeType:REC.mime}:null)}catch(e2){
+        try{return mk(null)}catch(e3){REC.err=(e3&&e3.name||"오류")+": "+(e3&&e3.message||"").slice(0,60);return null}
       }
     }
+  }
+  function recordFor(ms,onBlob){
+    var rec=newRecorder();if(!rec)return null;
+    var chunks=[],t0=Date.now(),size=0;
     rec.ondataavailable=function(e){if(e.data&&e.data.size){chunks.push(e.data);size+=e.data.size}};
     rec.onerror=function(e){REC.err=(e&&e.error&&e.error.name)||"녹화 오류"};
     rec.onstop=function(){
@@ -471,7 +475,6 @@
       else REC.err=REC.err||"빈 영상(데이터 0바이트)";
     };
     try{rec.start()}catch(e){REC.err=(e&&e.name||"오류")+": "+(e&&e.message||"").slice(0,60);return null}
-    rec.addEventListener("stop",function(){rec._ms=Date.now()-t0});
     setTimeout(function(){try{if(rec.state!=="inactive"){try{rec.requestData()}catch(e){}rec.stop()}}catch(e){}},ms);
     return rec;
   }
@@ -488,49 +491,80 @@
     REC.evRec=rec;
     rec.addEventListener("stop",function(){REC.evRec=null});
   }
-  /* 연속 녹화: 3분 조각을 이어 붙여 저장(같은 sid로 묶음). 종료 버튼을 누를 때까지 계속 */
-  function manStep(){
-    if(!MAN.on||!stream||leaving)return;
-    var sid=MAN.sid;
-    REC.err="";
-    var rec=recordFor(MAN_SEG_MS,function(b,t0,dur){
-      if(dur<1500){if(!MAN.on&&MAN.sid===sid&&!MAN.saved)setPill($("recPill"),"녹화가 너무 짧아 저장하지 않았어요","bad");return}
-      dbDo("manual","readwrite",function(s){return s.add({sid:sid,t:t0,dur:dur,mime:b.type,blob:b})})
-        .then(function(){
-          if(MAN.sid===sid){MAN.saved++;MAN.bytes+=b.size}
-          if(!MAN.on&&MAN.sid===sid){      /* 종료 버튼을 누르면 마지막 조각까지 바로 저장하고 알려 준다 */
-            REC.hold=Date.now()+15000;
-            setPill($("recPill"),"✅ 저장 완료 · "+MAN.saved+"조각 "+mbs(MAN.bytes)+" · 📂 녹화 보기에서 확인","ok");
-          }else updateRecStatus();
-        })
-        .catch(function(e){recFail("저장 실패: "+((e&&e.name)||"용량 확인"));if(MAN.on&&MAN.sid===sid)manStop(true)});
-    });
-    MAN.rec=rec;
-    if(!rec){MAN.on=false;clearInterval(MAN.tick);renderManBtn();recFail("녹화 시작 실패: "+(REC.err||"알 수 없음"));return}
-    var t0=Date.now();
-    rec.addEventListener("stop",function(){
-      if(!(MAN.on&&MAN.rec===rec))return;
-      /* 조각이 시작하자마자 계속 끝나면(기기 문제) 무한 반복하지 않고 멈추고 이유를 보여 준다 */
-      MAN.fast=(Date.now()-t0<2000)?(MAN.fast||0)+1:0;
-      if(MAN.fast>=3){manStop(true);recFail("녹화가 바로 멈춰요: "+(REC.err||"원인 불명"));return}
-      manStep();
-    });
+  /* 연속 녹화: 종료 버튼을 누를 때까지 녹화기 하나로 계속 녹화한다. 10초마다 나오는 조각을 바로바로 저장소에 쌓아 두고(메모리 절약,
+     앱이 죽어도 복구 가능), 종료하면 조각을 이어 붙여 파일 하나로 저장한다. */
+  var CH_MS=10000;
+  function chunkRange(sid){return IDBKeyRange.bound([sid,0],[sid,Infinity])}
+  function manFinalize(sid,t0,dur,keepGoing){      /* 쌓인 조각 → 하나의 파일 */
+    MAN.fin[sid]=1;
+    return dbDo("mchunks","readonly",function(s){return s.getAll(chunkRange(sid))}).then(function(list){
+      if(!list.length||dur<1500){
+        return dbDo("mchunks","readwrite",function(s){s.delete(chunkRange(sid));return null}).then(function(){return 0});
+      }
+      var blob=new Blob(list.map(function(c){return c.blob}),{type:list[0].mime||REC.mime||"video/mp4"});
+      return dbDo("manual","readwrite",function(s){return s.add({sid:sid,t:t0,dur:dur,mime:blob.type,blob:blob})})
+        .then(function(){return dbDo("mchunks","readwrite",function(s){s.delete(chunkRange(sid));return null})})
+        .then(function(){return blob.size});
+    }).then(function(size){
+      delete MAN.fin[sid];
+      if(!keepGoing){
+        if(size){REC.hold=Date.now()+15000;setPill($("recPill"),"✅ 저장 완료 · 파일 1개 "+mbs(size)+" · 📂 녹화 보기에서 확인","ok")}
+        else setPill($("recPill"),"녹화가 너무 짧아 저장하지 않았어요","bad");
+      }else updateRecStatus();
+      return size;
+    }).catch(function(e){delete MAN.fin[sid];recFail("저장 실패: "+((e&&e.name)||"용량 확인"))});
+  }
+  function manBegin(){
+    var rec=newRecorder();
+    if(!rec){MAN.on=false;clearInterval(MAN.tick);renderManBtn();recFail("녹화 시작 실패: "+(REC.err||"알 수 없음"));return false}
+    var sid=Date.now(),t0=sid,n=0;
+    MAN.sid=sid;MAN.rec=rec;MAN.bytes=0;MAN.chain=Promise.resolve();
+    rec.ondataavailable=function(e){
+      if(!e.data||!e.data.size)return;
+      var k=n++,blob=e.data;MAN.bytes+=blob.size;
+      MAN.chain=MAN.chain.then(function(){
+        return dbDo("mchunks","readwrite",function(s){return s.add({sid:sid,n:k,mime:rec.mimeType||REC.mime||"video/mp4",blob:blob})});
+      }).catch(function(e){recFail("저장 실패: "+((e&&e.name)||"용량 확인"));if(MAN.on&&MAN.sid===sid)manStop(true)});
+    };
+    rec.onerror=function(e){REC.err=(e&&e.error&&e.error.name)||"녹화 오류"};
+    rec.onstop=function(){
+      var dur=Date.now()-t0,cur=(MAN.rec===rec),again=cur&&MAN.on;
+      var chain=MAN.chain;
+      if(again){      /* 카메라 전환 등으로 녹화기가 끝났으면 새 파일로 이어서 녹화 */
+        MAN.fast=dur<2000?(MAN.fast||0)+1:0;
+        if(MAN.fast>=3){manStop(true);recFail("녹화가 바로 멈춰요: "+(REC.err||"원인 불명"));again=false}
+        else manBegin();
+      }
+      chain.then(function(){return manFinalize(sid,t0,dur,again)});
+    };
+    try{rec.start(CH_MS)}catch(e){REC.err=(e&&e.name||"오류")+": "+(e&&e.message||"").slice(0,60);MAN.rec=null;MAN.on=false;clearInterval(MAN.tick);renderManBtn();recFail("녹화 시작 실패: "+REC.err);return false}
+    return true;
   }
   function manStart(){
     if(MAN.on)return;
     if(REC.mime===null||!stream){recFail(REC.mime===null?"이 기기/브라우저는 녹화를 지원하지 않아요":"카메라가 아직 준비되지 않았어요");return}
     if(REC.evRec){try{REC.evRec.stop()}catch(e){}}
-    MAN.on=true;MAN.sid=Date.now();MAN.saved=0;MAN.bytes=0;MAN.fast=0;
+    REC.err="";MAN.on=true;MAN.fast=0;MAN.t0=Date.now();
     clearInterval(MAN.tick);MAN.tick=setInterval(renderManBtn,1000);
-    manStep();renderManBtn();if(MAN.on)updateRecStatus();
+    if(manBegin()){renderManBtn();updateRecStatus()}
   }
   function manStop(keepMsg){
     if(!MAN.on)return;
     MAN.on=false;clearInterval(MAN.tick);MAN.tick=null;
-    var r=MAN.rec;MAN.rec=null;
+    var r=MAN.rec;
     if(r){try{if(r.state!=="inactive"){try{r.requestData()}catch(e){}r.stop()}}catch(e){}}
     renderManBtn();
     if(!keepMsg)setPill($("recPill"),"저장 중…","ok");
+  }
+  /* 앱이 녹화 도중 종료됐다면 남은 조각을 모아 파일로 복구한다 */
+  function recoverChunks(){
+    return dbDo("mchunks","readonly",function(s){return s.getAllKeys()}).then(function(keys){
+      var by={};
+      keys.forEach(function(k){by[k[0]]=(by[k[0]]||0)+1});
+      return Object.keys(by).map(Number).filter(function(sid){return !(MAN.on&&MAN.sid===sid)&&!MAN.fin[sid]}).reduce(function(p,sid){
+        return p.then(function(){return manFinalize(sid,sid,by[sid]*CH_MS,true)});
+      },Promise.resolve());
+    }).catch(function(){});
   }
   function renderManBtn(){
     var b=$("recManBtn");
@@ -543,7 +577,7 @@
   function updateRecStatus(){
     if(REC.mime===null||Date.now()<REC.hold)return;
     dbDo("events","readonly",function(s){return s.count()}).then(function(n){
-      setPill($("recPill"),MAN.on?"⏺ 녹화 중 · "+(MAN.saved?"저장 "+MAN.saved+"조각 "+mbs(MAN.bytes):"첫 조각은 3분 뒤 저장"):"클립 "+(REC.evtOn?n+"개":"꺼짐"),MAN.on?"bad":"ok");
+      setPill($("recPill"),MAN.on?"⏺ 녹화 중"+(MAN.bytes?" · "+mbs(MAN.bytes)+" 기록됨":" · 종료하면 파일 하나로 저장"):"클립 "+(REC.evtOn?n+"개":"꺼짐"),MAN.on?"bad":"ok");
     }).catch(function(){});
   }
   function renderRecToggles(){$("recEvtBtn").classList.toggle("on",REC.evtOn)}
@@ -552,17 +586,17 @@
     renderRecToggles();renderManBtn();
     if(REC.mime===null){setPill($("recPill"),"이 기기/브라우저는 녹화 미지원");return}
     clearInterval(REC.statTimer);REC.statTimer=setInterval(updateRecStatus,20000);
-    updateRecStatus();
+    recoverChunks().then(updateRecStatus);
   }
   function stopRec(){
     manStop();
     if(REC.evRec){try{REC.evRec.stop()}catch(e){}}
     clearInterval(REC.statTimer);
   }
-  function restartRec(){      /* 카메라/줌 전환으로 영상 트랙이 바뀌면 연속 녹화 조각을 새 트랙으로 이어 간다 */
+  function restartRec(){      /* 카메라/줌 전환으로 영상 트랙이 바뀌면 지금 파일을 마무리하고 새 트랙으로 새 파일을 이어서 녹화 */
     if(!MAN.on)return;
-    if(MAN.rec&&MAN.rec.state!=="inactive"){try{MAN.rec.stop()}catch(e){}}
-    else manStep();
+    if(MAN.rec&&MAN.rec.state!=="inactive"){try{MAN.rec.requestData()}catch(e){}try{MAN.rec.stop()}catch(e){}}
+    else manBegin();
   }
   $("recManBtn").onclick=function(){if(MAN.on)manStop();else manStart()};
   $("recEvtBtn").onclick=function(){
@@ -719,10 +753,10 @@
   $("recClose").onclick=closePlayer;
   var openRec=function(){
     var n=$("recLiveNote");
-    if(MAN.on){n.textContent="⏺ 지금 연속 녹화 중이에요. 3분마다 조각이 저장되고, 종료하면 마지막 조각까지 저장돼요. 방금 시작했다면 아직 목록에 없을 수 있어요.";n.style.display="block"}
+    if(MAN.on){n.textContent="⏺ 지금 연속 녹화 중이에요. 종료하면 파일 하나로 저장돼서 그때 목록에 나타나요.";n.style.display="block"}
     else n.style.display="none";
     calSel="";                      /* 열 때마다 가장 최근 영상이 있는 날짜로 이동 */
-    $("recScreen").classList.add("on");renderRecList();
+    $("recScreen").classList.add("on");recoverChunks().then(renderRecList);
   };
   $("recOpen").onclick=openRec;$("goRec").onclick=openRec;
   var closeRec=function(){closePlayer();$("recScreen").classList.remove("on")};
