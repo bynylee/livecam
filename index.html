@@ -85,7 +85,7 @@
   <button class="small" id="goRec">📂 저장된 영상 보기</button>
   <p class="hint">저장된 영상은 카메라로 쓰는 기기 안에 있어요. 카메라 기기에서 열어 보세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.8.3</p>
+  <p class="hint" id="appVer">v1.8.4</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -417,7 +417,7 @@
 
   /* ---- 녹화(이 카메라 기기 안에 저장): 이벤트 클립은 감지 직후 20초, 연속 녹화는 버튼으로 시작/종료(3분 조각으로 나눠 저장) ---- */
   var EVT_MS=20000, EVT_KEEP=100, MAN_SEG_MS=180000;
-  var REC={mime:null,evtOn:store("hc_rec_evt")!=="0",evRec:null,statTimer:null,err:""};
+  var REC={mime:null,evtOn:store("hc_rec_evt")!=="0",evRec:null,statTimer:null,err:"",hold:0};
   var MAN={on:false,sid:0,rec:null,tick:null,saved:0,bytes:0};
   var dbp=null;
   function idb(){
@@ -494,9 +494,15 @@
     var sid=MAN.sid;
     REC.err="";
     var rec=recordFor(MAN_SEG_MS,function(b,t0,dur){
-      if(dur<1500)return;
+      if(dur<1500){if(!MAN.on&&MAN.sid===sid&&!MAN.saved)setPill($("recPill"),"녹화가 너무 짧아 저장하지 않았어요","bad");return}
       dbDo("manual","readwrite",function(s){return s.add({sid:sid,t:t0,dur:dur,mime:b.type,blob:b})})
-        .then(function(){if(MAN.sid===sid){MAN.saved++;MAN.bytes+=b.size}updateRecStatus()})
+        .then(function(){
+          if(MAN.sid===sid){MAN.saved++;MAN.bytes+=b.size}
+          if(!MAN.on&&MAN.sid===sid){      /* 종료 버튼을 누르면 마지막 조각까지 바로 저장하고 알려 준다 */
+            REC.hold=Date.now()+15000;
+            setPill($("recPill"),"✅ 저장 완료 · "+MAN.saved+"조각 "+mbs(MAN.bytes)+" · 📂 녹화 보기에서 확인","ok");
+          }else updateRecStatus();
+        })
         .catch(function(e){recFail("저장 실패: "+((e&&e.name)||"용량 확인"));if(MAN.on&&MAN.sid===sid)manStop(true)});
     });
     MAN.rec=rec;
@@ -523,7 +529,8 @@
     MAN.on=false;clearInterval(MAN.tick);MAN.tick=null;
     var r=MAN.rec;MAN.rec=null;
     if(r){try{if(r.state!=="inactive"){try{r.requestData()}catch(e){}r.stop()}}catch(e){}}
-    renderManBtn();if(!keepMsg)updateRecStatus();
+    renderManBtn();
+    if(!keepMsg)setPill($("recPill"),"저장 중…","ok");
   }
   function renderManBtn(){
     var b=$("recManBtn");
@@ -534,7 +541,7 @@
     b.classList.toggle("rec",MAN.on);
   }
   function updateRecStatus(){
-    if(REC.mime===null)return;
+    if(REC.mime===null||Date.now()<REC.hold)return;
     dbDo("events","readonly",function(s){return s.count()}).then(function(n){
       setPill($("recPill"),MAN.on?"⏺ 녹화 중 · "+(MAN.saved?"저장 "+MAN.saved+"조각 "+mbs(MAN.bytes):"첫 조각은 3분 뒤 저장"):"클립 "+(REC.evtOn?n+"개":"꺼짐"),MAN.on?"bad":"ok");
     }).catch(function(){});
