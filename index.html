@@ -85,7 +85,7 @@
   <button class="small" id="goRec">📂 저장된 영상 보기</button>
   <p class="hint">저장된 영상은 카메라로 쓰는 기기 안에 있어요. 카메라 기기에서 열어 보세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.8.0</p>
+  <p class="hint" id="appVer">v1.8.1</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -159,6 +159,7 @@
   <div class="rtop"><button class="small" id="recExit">← 나가기</button></div>
   <h1>녹화 보기</h1>
   <div id="recTop" style="display:none"><video id="recPlayer" controls playsinline></video><div class="nowrow"><p id="recNow"></p><button class="small" id="recClose">✕ 플레이어 닫기</button></div></div>
+  <p class="hint" id="recLiveNote" style="display:none;color:var(--bad)"></p>
   <h2>저장된 영상 (이벤트 클립 · 연속 녹화)</h2>
   <div class="cal">
     <div class="calhead"><button id="calPrev">◀</button><b id="calTitle"></b><button id="calNext">▶</button></div>
@@ -417,7 +418,7 @@
   /* ---- 녹화(이 카메라 기기 안에 저장): 이벤트 클립은 감지 직후 20초, 연속 녹화는 버튼으로 시작/종료(3분 조각으로 나눠 저장) ---- */
   var EVT_MS=20000, EVT_KEEP=100, MAN_SEG_MS=180000;
   var REC={mime:null,evtOn:store("hc_rec_evt")!=="0",evRec:null,statTimer:null};
-  var MAN={on:false,sid:0,rec:null,tick:null};
+  var MAN={on:false,sid:0,rec:null,tick:null,saved:0,bytes:0};
   var dbp=null;
   function idb(){
     if(!dbp)dbp=new Promise(function(res,rej){
@@ -426,7 +427,9 @@
         var d=r.result;
         ["loop","events","manual"].forEach(function(n){if(!d.objectStoreNames.contains(n))d.createObjectStore(n,{keyPath:"id",autoIncrement:true})});
       };
-      r.onsuccess=function(){res(r.result)};r.onerror=function(){rej(r.error)};
+      r.onsuccess=function(){var d=r.result;d.onversionchange=function(){d.close();dbp=null};res(d)};
+      r.onerror=function(){rej(r.error)};
+      r.onblocked=function(){try{recFail("저장소 업데이트 대기 중 · 다른 홈캠 창/탭을 닫아 주세요")}catch(e){}};
     });
     return dbp;
   }
@@ -485,7 +488,7 @@
     var rec=recordFor(MAN_SEG_MS,function(b,t0,dur){
       if(dur<1500)return;
       dbDo("manual","readwrite",function(s){return s.add({sid:sid,t:t0,dur:dur,mime:b.type,blob:b})})
-        .then(updateRecStatus)
+        .then(function(){if(MAN.sid===sid){MAN.saved++;MAN.bytes+=b.size}updateRecStatus()})
         .catch(function(){recFail("저장 실패 · 용량 확인");if(MAN.on&&MAN.sid===sid)manStop()});
     });
     MAN.rec=rec;
@@ -496,7 +499,7 @@
     if(MAN.on)return;
     if(REC.mime===null||!stream){recFail("이 기기는 녹화를 지원하지 않아요");return}
     if(REC.evRec){try{REC.evRec.stop()}catch(e){}}
-    MAN.on=true;MAN.sid=Date.now();
+    MAN.on=true;MAN.sid=Date.now();MAN.saved=0;MAN.bytes=0;
     clearInterval(MAN.tick);MAN.tick=setInterval(renderManBtn,1000);
     manStep();renderManBtn();updateRecStatus();
   }
@@ -518,7 +521,7 @@
   function updateRecStatus(){
     if(REC.mime===null)return;
     dbDo("events","readonly",function(s){return s.count()}).then(function(n){
-      setPill($("recPill"),MAN.on?"⏺ 연속 녹화 중":"클립 "+(REC.evtOn?n+"개":"꺼짐"),MAN.on?"bad":"ok");
+      setPill($("recPill"),MAN.on?"⏺ 녹화 중 · "+(MAN.saved?"저장 "+MAN.saved+"조각 "+mbs(MAN.bytes):"첫 조각은 3분 뒤 저장"):"클립 "+(REC.evtOn?n+"개":"꺼짐"),MAN.on?"bad":"ok");
     }).catch(function(){});
   }
   function renderRecToggles(){$("recEvtBtn").classList.toggle("on",REC.evtOn)}
@@ -626,7 +629,7 @@
     var list=items.filter(function(it){return dkey(it.t)===calSel}).sort(function(a,b){return b.t-a.t});
     var p=calSel.split("-");
     $("dayTitle").textContent=p.length===3?(+p[1])+"월 "+(+p[2])+"일 영상 "+list.length+"개":"";
-    if(!list.length)eb.textContent=items.length?"이 날은 저장된 영상이 없어요. 표시된 날을 눌러 보세요.":"아직 저장된 영상이 없어요.";
+    if(!list.length)eb.textContent=items.length?"이 날은 저장된 영상이 없어요. 표시된 날을 눌러 보세요.":"아직 저장된 영상이 없어요. (영상은 녹화한 그 기기·그 앱 안에만 저장돼요. 홈 화면 앱과 Safari 탭은 저장소가 따로예요.)";
     list.forEach(function(it){
       var secs=("0"+new Date(it.t).getSeconds()).slice(-2);
       if(it.type==="ev"){
@@ -692,7 +695,12 @@
     delMany({loop:loopAll.map(function(i){return i.id})});
   };
   $("recClose").onclick=closePlayer;
-  var openRec=function(){$("recScreen").classList.add("on");renderRecList()};
+  var openRec=function(){
+    var n=$("recLiveNote");
+    if(MAN.on){n.textContent="⏺ 지금 연속 녹화 중이에요. 3분마다 조각이 저장되고, 종료하면 마지막 조각까지 저장돼요. 방금 시작했다면 아직 목록에 없을 수 있어요.";n.style.display="block"}
+    else n.style.display="none";
+    $("recScreen").classList.add("on");renderRecList();
+  };
   $("recOpen").onclick=openRec;$("goRec").onclick=openRec;
   var closeRec=function(){closePlayer();$("recScreen").classList.remove("on")};
   $("recBack").onclick=closeRec;$("recExit").onclick=closeRec;
