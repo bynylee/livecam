@@ -85,7 +85,7 @@
   <button class="small" id="goRec">📂 저장된 영상 보기</button>
   <p class="hint">저장된 영상은 카메라로 쓰는 기기 안에 있어요. 카메라 기기에서 열어 보세요.</p>
   <button class="small" id="goSet">⚙️ 집 밖에서 보기 설정</button>
-  <p class="hint" id="appVer">v1.8.1</p>
+  <p class="hint" id="appVer">v1.8.2</p>
 </section>
 
 <section class="screen" id="camScreen">
@@ -699,6 +699,7 @@
     var n=$("recLiveNote");
     if(MAN.on){n.textContent="⏺ 지금 연속 녹화 중이에요. 3분마다 조각이 저장되고, 종료하면 마지막 조각까지 저장돼요. 방금 시작했다면 아직 목록에 없을 수 있어요.";n.style.display="block"}
     else n.style.display="none";
+    calSel="";                      /* 열 때마다 가장 최근 영상이 있는 날짜로 이동 */
     $("recScreen").classList.add("on");renderRecList();
   };
   $("recOpen").onclick=openRec;$("goRec").onclick=openRec;
